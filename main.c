@@ -427,6 +427,14 @@ static int grab_http_get_local80(const char *path, char *out, size_t out_len)
 	if (fd < 0)
 		return -1;
 
+	/* OpenWebif can not answer while Enigma2 is blocked, e.g. because it waits
+	 * for grab. The send timeout covers connect() as well. */
+	struct timeval timeout;
+	timeout.tv_sec = 2;
+	timeout.tv_usec = 0;
+	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+	setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+
 	memset(&addr, 0, sizeof(addr));
 	addr.sin_family = AF_INET;
 	addr.sin_port = htons(80);
@@ -1051,6 +1059,12 @@ static int grab_ffmpeg_backend_should_autouse(int *src_w, int *src_h)
 	int w = 0, h = 0;
 	int hevc;
 	int dmnew_sd576;
+
+	/* only DreamOne/DreamTwo use this backend, spare all other boxes the
+	 * OpenWebif request of the HEVC check */
+	if (stb_type != DMNEW)
+		return 0;
+
 	grab_read_current_video_size(&w, &h);
 	hevc = grab_current_video_is_hevc();
 	dmnew_sd576 = grab_current_video_is_dmnew_sd576(w, h);
@@ -1062,7 +1076,7 @@ static int grab_ffmpeg_backend_should_autouse(int *src_w, int *src_h)
 	 * because the raw /dev/videograbber path can return corrupted frames.
 	 * DM900/DM920 always read the decoder memory directly: getvideo() handles
 	 * UHD and 10-bit pictures there, so no second stream connection is needed. */
-	if (stb_type == DMNEW && (w > 1920 || h > 1080 || hevc || dmnew_sd576))
+	if (w > 1920 || h > 1080 || hevc || dmnew_sd576)
 		return 1;
 
 	return 0;

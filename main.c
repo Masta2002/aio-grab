@@ -2297,7 +2297,7 @@ int main(int argc, char **argv)
 					"-v only grab video\n"
 					"-i (video device) to grab video (default 0)\n"
 					"-d always use osd resolution (good for skinshots)\n"
-					"-n dont correct 16:9 aspect ratio\n"
+					"-n don't correct 16:9 aspect ratio\n"
 					"-r (size) resize to a fixed width, maximum: 1920, 3840 on e2egl/UHD boxes\n"
 					"-l always 4:3, create letterbox if 16:9\n"
 					"-b use bicubic picture resize (slow but smooth)\n"

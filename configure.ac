@@ -10,4 +10,14 @@ AC_ARG_ENABLE([osd-fb-fallback],
 AS_IF([test "x$enable_osd_fb_fallback" = "xyes"],
 	[AC_DEFINE([OSD_FB_FALLBACK], [1], [Grab the framebuffer when the e2egl OSD capture is refused])])
 
+AC_ARG_ENABLE([webp],
+	[AS_HELP_STRING([--enable-webp], [add -w to produce webp files, needs libwebp])],
+	[], [enable_webp=no])
+AS_IF([test "x$enable_webp" = "xyes"], [
+	AC_CHECK_HEADER([webp/encode.h], [], [AC_MSG_ERROR([webp/encode.h not found])])
+	AC_CHECK_LIB([webp], [WebPEncode], [WEBP_LIBS=-lwebp], [AC_MSG_ERROR([libwebp not found])])
+	AC_DEFINE([HAVE_WEBP], [1], [Produce webp files with libwebp])
+])
+AC_SUBST([WEBP_LIBS])
+
 AC_OUTPUT(Makefile)

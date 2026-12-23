@@ -64,6 +64,9 @@ Feel free to use the code for your own projects. See LICENSE file for details.
 
 #include "png.h"
 #include "jpeglib.h"
+#ifdef HAVE_WEBP
+#include <webp/encode.h>
+#endif
 
 #if defined(__sh__)
 
@@ -1758,6 +1761,47 @@ static int parse_number(int option, const char *text, int *number)
 	return 0;
 }
 
+#ifdef HAVE_WEBP
+static int webp_write(const uint8_t *data, size_t size, const WebPPicture *picture)
+{
+	return size == 0 || fwrite(data, size, 1, (FILE *)picture->custom_ptr) == 1;
+}
+
+/* write a bgr or bgra picture, quality 100 is lossless */
+static int save_webp(FILE *file, const unsigned char *data, int xres, int yres, int bytes, int quality)
+{
+	WebPConfig config;
+	WebPPicture picture;
+	int ok;
+
+	if (!WebPConfigInit(&config) || !WebPPictureInit(&picture))
+		return -1;
+
+	// more effort costs much time on a receiver and saves only a few percent
+	if (quality == 100)
+		WebPConfigLosslessPreset(&config, 1);
+	else
+	{
+		config.quality = quality;
+		config.method = 2;
+	}
+	config.thread_level = 1;
+
+	picture.use_argb = config.lossless;
+	picture.width = xres;
+	picture.height = yres;
+	picture.writer = webp_write;
+	picture.custom_ptr = file;
+	if (bytes == 4)
+		ok = WebPPictureImportBGRA(&picture, data, xres * bytes);
+	else
+		ok = WebPPictureImportBGR(&picture, data, xres * bytes);
+	ok = ok && WebPEncode(&config, &picture);
+	WebPPictureFree(&picture);
+	return ok ? 0 : -1;
+}
+#endif
+
 // main program
 
 int main(int argc, char **argv)
@@ -1772,6 +1816,7 @@ int main(int argc, char **argv)
 	int use_amlvideo2 = 0, amlvideo2_vd1 = 0, aml_composited_all = 0;
 	jpg_quality=50;
 	int png_level = -1; // libpng default
+	int use_webp = 0, webp_quality = 0;
 	aspect=1;
 
 	int dst_left = 0, dst_top = 0, dst_width = 0, dst_height = 0;
@@ -2272,7 +2317,7 @@ int main(int argc, char **argv)
 	}
 
 	// process command line
-	while ((c = getopt (argc, argv, "dhj:lbnopqr:svi:z:")) != -1)
+	while ((c = getopt (argc, argv, "dhj:lbnopqr:svi:z:w:")) != -1)
 	{
 		switch (c)
 		{
@@ -2293,6 +2338,9 @@ int main(int argc, char **argv)
 					"-j (quality) produce jpg files instead of bmp (quality 0-100)\n"
 					"-p produce png files instead of bmp\n"
 					"-z (level) png compression 0-9, 1 is fast with larger files (default 6)\n"
+#ifdef HAVE_WEBP
+					"-w (quality) produce webp files instead of bmp (quality 0-100, 100 is lossless)\n"
+#endif
 					"-q Quiet mode, don't output debug messages\n"
 					"-s write to stdout instead of a file\n"
 					"-h this help screen\n\n"
@@ -2342,17 +2390,38 @@ int main(int argc, char **argv)
 			case 'p': // use png file format
 				use_png=1;
 				use_jpg=0;
+				use_webp=0;
 				if (filename)
 					filename = "/tmp/screenshot.png";
 				break;
 			case 'j': // use jpg file format
 				use_jpg=1;
 				use_png=0;
+				use_webp=0;
 				if (parse_number(c, optarg, &jpg_quality) < 0)
 					return 1;
 				if (filename)
 					filename = "/tmp/screenshot.jpg";
 				break;
+			case 'w': // use webp file format
+#ifdef HAVE_WEBP
+				if (parse_number(c, optarg, &webp_quality) < 0)
+					return 1;
+				if (webp_quality < 0 || webp_quality > 100)
+				{
+					fprintf(stderr, "Error: -w (quality) must be between 0 and 100!\n");
+					return 1;
+				}
+				use_webp=1;
+				use_png=0;
+				use_jpg=0;
+				if (filename)
+					filename = "/tmp/screenshot.webp";
+				break;
+#else
+				fprintf(stderr, "Error: this grab was built without webp!\n");
+				return 1;
+#endif
 			case 'n':
 				no_aspect=1;
 				break;
@@ -2807,7 +2876,17 @@ post_merge:
 	else
 		fd2 = stdout;
 
-	if (!use_png && !use_jpg)
+	if (use_webp)
+	{
+#ifdef HAVE_WEBP
+		if (save_webp(fd2, output, xres, yres, output_bytes, webp_quality) < 0)
+		{
+			fprintf(stderr, "Failed to write the webp picture\n");
+			return 1;
+		}
+#endif
+	}
+	else if (!use_png && !use_jpg)
 	{
 		// write bmp
 		unsigned char hdr[14 + 40];

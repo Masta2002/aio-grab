@@ -1,0 +1,24 @@
+# local builds (autotools)
+/grab
+/grab-test
+/build*.log
+*.o
+.deps/
+Makefile
+Makefile.in
+aclocal.m4
+autom4te.cache/
+compile
+config.log
+config.status
+configure
+configure~
+depcomp
+install-sh
+missing
+
+# Python
+__pycache__/
+*.pyc
+
+.DS_Store

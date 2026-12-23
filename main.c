@@ -5556,6 +5556,15 @@ dmerr:
 		stride = size[0];
 		res = size[1];
 
+		// luma and chroma have to be inside the buffer that was read
+		if (stride <= 0 || res <= 0 || stride > 720 * 576 / res)
+		{
+			fprintf(stderr, "invalid picture size %d x %d\n", stride, res);
+			free(memory_tmp);
+			close(mem_fd);
+			return;
+		}
+
 		luma = (unsigned char *)malloc(stride * res);
 		chroma = (unsigned char *)malloc(stride * res);
 

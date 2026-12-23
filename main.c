@@ -3152,7 +3152,7 @@ static void getvideo_hisi_snapshot(unsigned char *video, int *xres, int *yres)
 	 * non-page-aligned, so mapping u32CAddr separately may fail.
 	 * Keep the separate-map fallback for SDKs where Y and C are different MMBs.
 	 */
-	unsigned char *uv_virt = NULL;
+	const unsigned char *uv_virt = NULL;
 	int uv_mapped_separately = 0;
 	HI_U32 uv_offset = 0;
 	if (pFrame->u32CPhyAddr > pFrame->u32YPhyAddr) {
@@ -3531,7 +3531,7 @@ static void getvideo_hisi_3716vo(unsigned char *video, int *xres, int *yres)
 	HI_U32 capH       = cap->u32Height;
 
 	if (!capYPhy || !capCPhy || !capYStride || !capW || !capH || capW > 3840 || capH > 2160) {
-		HI_U32 *raw = (HI_U32*)cap;
+		const HI_U32 *raw = (const HI_U32*)cap;
 		HI_U32 w2 = raw[0x11c / 4];
 		HI_U32 h2 = raw[0x120 / 4];
 		if (!w2 || !h2 || w2 > 3840 || h2 > 2160) {
@@ -4767,8 +4767,8 @@ dmerr:
 	  unsigned int	luma_w, luma_h;
 	  unsigned int	luma_width, chroma_width;
 	  unsigned int	luma_size_tile;
-	  unsigned char  *pluma;
-	  unsigned char  *pchroma;
+	  const unsigned char  *pluma;
+	  const unsigned char  *pchroma;
 
 	   fd = open("/dev/frameyuv",O_RDWR);
 	   if(fd < 0) {
@@ -4815,7 +4815,7 @@ dmerr:
 		 /* save the luma buffer Y */
 		for (y = 0 ; y < luma_h ; y++) {
 	    	  for (x = 0 ; x < luma_w ; x++) {
-			 unsigned char* pixel = (pluma +\
+			 const unsigned char* pixel = (pluma +\
 			 (x/128) * 4096 + (y/32) * luma_width * 32 +
 			 (x % 128) + (y % 32)*128);
 
@@ -4828,7 +4828,7 @@ dmerr:
 		/* break chroma buffer into U & V components */
 		for (y = 0 ; y < chroma_h ; y++) {
 			for (x = 0 ; x < chroma_w*2 ; x++) {
-				unsigned char* pixel = (pchroma +\
+				const unsigned char* pixel = (pchroma +\
 			    (x/128) * 4096 + (y/32) * chroma_width * 32 +
 				 (x % 128) + (y % 32)*128);
 
@@ -4840,7 +4840,7 @@ dmerr:
 		 /* save the luma buffer Y */
 		for (y = 0 ; y < luma_h ; y++) {
 	    	  for (x = 0 ; x < luma_w ; x++) {
-			 unsigned char* pixel = (pluma +\
+			 const unsigned char* pixel = (pluma +\
 			 (x/256) * 8192 + (y/32) * luma_width * 32 +
 			 (x % 256) + (y % 32)*256);
 
@@ -4853,7 +4853,7 @@ dmerr:
 		/* break chroma buffer into U & V components */
 		for (y = 0 ; y < chroma_h ; y++) {
 			for (x = 0 ; x < chroma_w*2 ; x++) {
-				unsigned char* pixel = (pchroma +\
+				const unsigned char* pixel = (pchroma +\
 			    (x/256) * 8192 + (y/32) * chroma_width * 32 +
 				 (x % 256) + (y % 32)*256);
 
@@ -5306,7 +5306,7 @@ dmerr:
 		}
 		close(fd_video);
 
-		int *size = (int*)memory_tmp;
+		const int *size = (const int*)memory_tmp;
 		stride = size[0];
 		res = size[1];
 

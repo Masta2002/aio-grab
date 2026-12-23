@@ -325,6 +325,8 @@ static inline void clamp_rect(int *L,int *T,int *W,int *H,int outW,int outH)
 {
     if (*L < 0) *L = 0;
     if (*T < 0) *T = 0;
+    if (*L > outW - 1) *L = outW - 1;
+    if (*T > outH - 1) *T = outH - 1;
     if (*L + *W > outW) *W = outW - *L;
     if (*T + *H > outH) *H = outH - *T;
     if (*W < 1) *W = 1;
@@ -2694,6 +2696,8 @@ int main(int argc, char **argv)
 				dst_height = (int)((long long)dst_height * yres / 576);
 				dst_left   = (int)((long long)dst_left   * xres / 720);
 				dst_width  = (int)((long long)dst_width  * xres / 720);
+				/* a window that is partly off the screen */
+				clamp_rect(&dst_left, &dst_top, &dst_width, &dst_height, xres, yres);
 			}
 		}
 		else

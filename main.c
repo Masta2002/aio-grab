@@ -114,7 +114,7 @@ Feel free to use the code for your own projects. See LICENSE file for details.
 #endif
 
 #define CLAMP(x)    ((x < 0) ? 0 : ((x > 255) ? 255 : x))
-#define SWAP(x,y)	{ x ^= y; y ^= x; x ^= y; }
+#define SWAP(x,y)	do { x ^= y; y ^= x; x ^= y; } while (0)
 
 #define RED565(x)    ((((x) >> (11 )) & 0x1f) << 3)
 #define GREEN565(x)  ((((x) >> (5 )) & 0x3f) << 2)
@@ -2489,9 +2489,9 @@ post_merge:
 		static const unsigned char padding[3] = {0, 0, 0};
 		const int row_bytes = xres * output_bytes;
 		const int row_padding = (4 - (row_bytes & 3)) & 3;
-#define PUT32(x) hdr[i++] = ((x)&0xFF); hdr[i++] = (((x)>>8)&0xFF); hdr[i++] = (((x)>>16)&0xFF); hdr[i++] = (((x)>>24)&0xFF);
-#define PUT16(x) hdr[i++] = ((x)&0xFF); hdr[i++] = (((x)>>8)&0xFF);
-#define PUT8(x) hdr[i++] = ((x)&0xFF);
+#define PUT32(x) do { hdr[i++] = ((x)&0xFF); hdr[i++] = (((x)>>8)&0xFF); hdr[i++] = (((x)>>16)&0xFF); hdr[i++] = (((x)>>24)&0xFF); } while (0)
+#define PUT16(x) do { hdr[i++] = ((x)&0xFF); hdr[i++] = (((x)>>8)&0xFF); } while (0)
+#define PUT8(x) do { hdr[i++] = ((x)&0xFF); } while (0)
 		PUT8('B'); PUT8('M');
 		PUT32((row_bytes + row_padding) * yres + 14 + 40);
 		PUT16(0); PUT16(0); PUT32(14 + 40);
@@ -3875,7 +3875,8 @@ static void grab_brcm7439_unstripe(const unsigned char *src, int row_bytes, int 
 static void getvideo_gtx(unsigned char *video, int *xres, int *yres)
 {
 	int w, h, out_w = 0, out_h = 0;
-	*xres = *yres = 0;
+	*yres = 0;
+	*xres = 0;
 	if (grab_read_current_video_size(&w, &h) < 0 || w > 8192 || h > 8192)
 		return;
 	if (w > 1920) {
@@ -3975,7 +3976,8 @@ static void getvideo_dreamvideo(unsigned char *video, int *xres, int *yres)
 	unsigned char *copy = NULL;
 	size_t ysize, csize;
 
-	*xres = *yres = 0;
+	*yres = 0;
+	*xres = 0;
 	fd = open(DREAMVIDEO_DEV, O_RDONLY | O_CLOEXEC);
 	if (fd < 0)
 		return;
@@ -4165,7 +4167,7 @@ void getvideo(unsigned char *video, int *xres, int *yres)
 			return;
 		}
 
-		luma = (unsigned char *)malloc(stride*(ofs));
+		luma = (unsigned char *)malloc(stride*ofs);
 		chroma = (unsigned char *)malloc(stride * ofs2);
 		if (!luma || !chroma)
 		{
@@ -4276,7 +4278,8 @@ void getvideo(unsigned char *video, int *xres, int *yres)
 			memory_tmp_size -= 0x1000;
 		}
 
-		t=t2=dat1=0;
+		t2=0;
+		t=0;
 
 		xsub=chr_luma_stride;
 		// decode luma & chroma plane or lets say sort it
@@ -5363,12 +5366,8 @@ dmerr:
 			int GV=yuv2rgbtable_gv[V];
 			int BV=yuv2rgbtable_bv[V];
 
-			switch (stb_type) //on xilleon we use bgr instead of rgb so simply swap the coeffs
-			{
-				case XILLEON:
-					SWAP(RU,BV);
-					break;
-			}
+			if (stb_type == XILLEON) //on xilleon we use bgr instead of rgb so simply swap the coeffs
+				SWAP(RU,BV);
 
 			// now we do 4 pixels on each iteration this is more code but much faster
 			int Y=yuv2rgbtable_y[luma[pos]];
@@ -5674,7 +5673,8 @@ void getosd(unsigned char *osd, int *xres, int *yres)
 		unsigned short color;
 
 		// get 16bit framebuffer
-		pos1=pos2=0;
+		pos2=0;
+		pos1=0;
 		ofs=fix_screeninfo.line_length-(var_screeninfo.xres*2);
 		for (y=0; y < var_screeninfo.yres; y+=1)
 		{
@@ -5757,7 +5757,8 @@ void getosd(unsigned char *osd, int *xres, int *yres)
 		close(mem_fd);
 
 		// get 8bit framebuffer
-		pos1=pos2=0;
+		pos2=0;
+		pos1=0;
 		ofs=fix_screeninfo.line_length-(var_screeninfo.xres);
 		for (y=0; y < var_screeninfo.yres; y+=1)
 		{
@@ -5864,8 +5865,8 @@ void smooth_resize(const unsigned char *source, unsigned char *dest, int xsource
 // "nearest neighbor" pixmap resizing
 void fast_resize(const unsigned char *source, unsigned char *dest, int xsource, int ysource, int xdest, int ydest, int colors)
 {
-    const int x_ratio = (int)((xsource<<16)/xdest);
-    const int y_ratio = (int)((ysource<<16)/ydest);
+    const int x_ratio = (xsource<<16)/xdest;
+    const int y_ratio = (ysource<<16)/ydest;
     int i;
 	#pragma omp parallel for shared (dest, source)
     for (i=0; i<ydest; i++)

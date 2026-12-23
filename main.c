@@ -1769,6 +1769,7 @@ int main(int argc, char **argv)
 	osd_only=video_only=use_osd_res=width=use_png=use_jpg=no_aspect=use_letterbox=use_ffmpeg_video_backend=0;
 	int use_amlvideo2 = 0, amlvideo2_vd1 = 0, aml_composited_all = 0;
 	jpg_quality=50;
+	int png_level = -1; // libpng default
 	aspect=1;
 
 	int dst_left = 0, dst_top = 0, dst_width = 0, dst_height = 0;
@@ -2269,7 +2270,7 @@ int main(int argc, char **argv)
 	}
 
 	// process command line
-	while ((c = getopt (argc, argv, "dhj:lbnopqr:svi:")) != -1)
+	while ((c = getopt (argc, argv, "dhj:lbnopqr:svi:z:")) != -1)
 	{
 		switch (c)
 		{
@@ -2289,6 +2290,7 @@ int main(int argc, char **argv)
 					"-b use bicubic picture resize (slow but smooth)\n"
 					"-j (quality) produce jpg files instead of bmp (quality 0-100)\n"
 					"-p produce png files instead of bmp\n"
+					"-z (level) png compression 0-9, 1 is fast with larger files (default 6)\n"
 					"-q Quiet mode, don't output debug messages\n"
 					"-s write to stdout instead of a file\n"
 					"-h this help screen\n\n"
@@ -2348,6 +2350,14 @@ int main(int argc, char **argv)
 				break;
 			case 'n':
 				no_aspect=1;
+				break;
+			case 'z': // png compression level
+				png_level=atoi(optarg);
+				if (png_level < 0 || png_level > 9)
+				{
+					fprintf(stderr, "Error: -z (level) must be between 0 and 9!\n");
+					return 1;
+				}
 				break;
 		}
 	}
@@ -2818,6 +2828,14 @@ post_merge:
 		int y;
 		for (y=0; y<yres; y++)
 			row_pointers[y]=output+(y*xres*output_bytes);
+
+		if (png_level >= 0)
+		{
+			png_set_compression_level(png_ptr, png_level);
+			// trying all filters for each row costs more time than a low level saves
+			if (png_level < 3)
+				png_set_filter(png_ptr, PNG_FILTER_TYPE_BASE, PNG_FILTER_NONE);
+		}
 
 		png_set_bgr(png_ptr);
 		png_set_IHDR(png_ptr, info_ptr, xres, yres, 8, ((output_bytes<4)?PNG_COLOR_TYPE_RGB:PNG_COLOR_TYPE_RGBA) , PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_BASE, PNG_FILTER_TYPE_BASE);

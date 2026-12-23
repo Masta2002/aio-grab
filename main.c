@@ -265,19 +265,18 @@ int zoomWidth(int width, int height, int aspect)
 int readIntFromFile(const char *path, int base, int *out)
 {
 	FILE *file = fopen(path, "r");
+	int count = 0;
 	if (!file)
 		return -1;
 
 	if (base == 10)
-		fscanf(file, "%d", out);
+		count = fscanf(file, "%d", out);
 	else if (base == 16)
-		fscanf(file, "%x", out);
-	else
-		return -1;
+		count = fscanf(file, "%x", (unsigned int *)out);
 
 	fclose(file);
 
-	return 0;
+	return count == 1 ? 0 : -1;
 }
 
 
@@ -2772,6 +2771,9 @@ post_merge:
 		if (!fd2)
 		{
 			fprintf(stderr, "Failed to open '%s' for output\n", filename);
+			free(video);
+			free(osd);
+			free(output);
 			return 1;
 		}
 	}
@@ -4475,6 +4477,8 @@ void getvideo(unsigned char *video, int *xres, int *yres)
 			if (grab_brcm7439_copy_planes(mem_fd, (size_t)row_bytes * ofs, (size_t)row_bytes * ofs2, &memory_tmp, &chroma_copy) < 0)
 			{
 				fprintf(stderr, "Mainmemory: <Memmapping failed 2>\n");
+				free(luma);
+				free(chroma);
 				return;
 			}
 			grab_brcm7439_unstripe(memory_tmp, row_bytes, ofs, tenbit, luma, stride);
@@ -4490,6 +4494,8 @@ void getvideo(unsigned char *video, int *xres, int *yres)
 			if((memory_tmp = (unsigned char*)mmap(0, memory_tmp_size, PROT_READ, MAP_SHARED, mem_fd, adr)) == MAP_FAILED)
 			{
 				fprintf(stderr, "Mainmemory: <Memmapping failed 2>\n");
+				free(luma);
+				free(chroma);
 				return;
 			}
 
@@ -4504,18 +4510,25 @@ void getvideo(unsigned char *video, int *xres, int *yres)
 			if (tmp_size > 2 * DMA_BLOCKSIZE)
 			{
 				fprintf(stderr, "Got invalid stride value from the decoder: %d\n", stride);
+				free(luma);
+				free(chroma);
 				return;
 			}
 			memory_tmp_size = DMA_BLOCKSIZE + 0x1000;
 			if ((memory_tmp = (unsigned char*)mmap(0, memory_tmp_size, PROT_READ|PROT_WRITE, MAP_SHARED, mem_fd, SPARE_RAM)) == MAP_FAILED)
 			{
 				fprintf(stderr, "Mainmemory: <Memmapping failed 3>\n");
+				free(luma);
+				free(chroma);
 				return;
 			}
 			volatile unsigned long *mem_dma;
 			if ((mem_dma = (volatile unsigned long*)mmap(0, 0x1000, PROT_READ|PROT_WRITE, MAP_SHARED, mem_fd, mem2memdma_register)) == MAP_FAILED)
 			{
 				fprintf(stderr, "Mainmemory: <Memmapping failed 4>\n");
+				munmap(memory_tmp, memory_tmp_size);
+				free(luma);
+				free(chroma);
 				return;
 			}
 
@@ -5543,6 +5556,7 @@ dmerr:
 		if (fd_video < 0)
 		{
 			fprintf(stderr, "could not open /dev/video");
+			free(memory_tmp);
 			return;
 		}
 
@@ -5550,6 +5564,7 @@ dmerr:
 		if (r < 16)
 		{
 			fprintf(stderr, "read failed\n");
+			free(memory_tmp);
 			close(fd_video);
 			return;
 		}

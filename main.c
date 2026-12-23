@@ -5013,7 +5013,7 @@ dmerr:
 	  unsigned char  *pchroma;
 
 	   fd = open("/dev/frameyuv",O_RDWR);
-	   if(!fd) {
+	   if(fd < 0) {
 		perror("/dev/frameyuv");
 		return;
 	   }

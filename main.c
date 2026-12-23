@@ -5720,6 +5720,17 @@ static int getosd_e2egl(unsigned char *osd, int *xres, int *yres)
 
 // grabing the osd picture
 
+#ifdef OSD_FB_FALLBACK
+static int osd_has_pixels(const unsigned char *osd, int xres, int yres)
+{
+	const size_t pixels = (size_t)xres * (size_t)yres;
+	for (size_t i = 0; i < pixels; i++)
+		if (osd[i * 4U + 3])
+			return 1;
+	return 0;
+}
+#endif
+
 void getosd(unsigned char *osd, int *xres, int *yres)
 {
 	int fb,x,y,pos,pos1,pos2,ofs;
@@ -5731,12 +5742,21 @@ void getosd(unsigned char *osd, int *xres, int *yres)
 	e2egl_result = getosd_e2egl(osd, xres, yres);
 	if (e2egl_result > 0)
 		return;
+#ifndef OSD_FB_FALLBACK
 	if (e2egl_result < 0)
 	{
 		*xres = 0;
 		*yres = 0;
 		return;
 	}
+#endif
+	/*
+	 * With OSD_FB_FALLBACK only:
+	 * e2egl_result < 0: Enigma2 refused the capture. It does while the
+	 * framebuffer is locked, e.g. by ImageManager while ofgwrite flashes another
+	 * slot; then the screen shows /dev/fb0, so grab that. Only used if something
+	 * is drawn on it, see the end.
+	 */
 
 	fb=open(stb_type == WETEK ? "/dev/fb/2" : "/dev/fb/0", O_RDWR);
 	if (fb == -1)
@@ -5778,7 +5798,7 @@ void getosd(unsigned char *osd, int *xres, int *yres)
 	 * pointer to Y=0.  Grab then reads the correct frame and E2 will not
 	 * render into Y=0 while it is the hardware front buffer.
 	 */
-	if (stb_type == BRCM7439 &&
+	if (e2egl_result == 0 && stb_type == BRCM7439 &&
 	    var_screeninfo.yres_virtual > var_screeninfo.yres && var_screeninfo.yoffset != 0)
 	{
 		unsigned long src_off   = (unsigned long)var_screeninfo.yoffset * fix_screeninfo.line_length;
@@ -5935,6 +5955,15 @@ void getosd(unsigned char *osd, int *xres, int *yres)
 	}
 	munmap(lfb, fix_screeninfo.smem_len);
 	close(fb);
+
+#ifdef OSD_FB_FALLBACK
+	if (e2egl_result < 0 && !osd_has_pixels(osd, var_screeninfo.xres, var_screeninfo.yres))
+	{
+		if (!quiet)
+			fprintf(stderr, "... Framebuffer is empty\n");
+		return;
+	}
+#endif
 
 	*xres=var_screeninfo.xres;
 	*yres=var_screeninfo.yres;

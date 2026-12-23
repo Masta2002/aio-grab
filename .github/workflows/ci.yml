@@ -1,0 +1,71 @@
+name: build + test aio-grab
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  grab:
+    strategy:
+      fail-fast: false
+      matrix:
+        # x86_64 and aarch64; most boxes are ARM, the images cross-compile
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        # as openATV builds it, and with every switch of configure
+        build:
+          - switches: ""
+          - switches: "--enable-webp --enable-osd-fb-fallback"
+            defines: "-DHAVE_WEBP -DOSD_FB_FALLBACK"
+            libs: "-lwebp"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      SWITCHES: ${{ matrix.build.switches }}
+      DEFINES: ${{ matrix.build.defines }}
+      TEST_LIBS: ${{ matrix.build.libs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q build-essential autoconf automake \
+            libjpeg-dev libpng-dev zlib1g-dev libwebp-dev python3-pil
+
+      # errors on the classes that break on other compilers; the old decoder
+      # code has other warnings, their number is in the job summary
+      - name: Build (autotools, as the OE recipe)
+        run: |
+          autoreconf --force --install
+          W="-Wall -Werror=implicit-function-declaration -Werror=return-type -Werror=int-conversion"
+          W="$W -Werror=incompatible-pointer-types -Werror=format -Wno-error=format-truncation"
+          ./configure $SWITCHES CFLAGS="-O2 -g $W"
+          make 2>&1 | tee build.log
+          echo "Build warnings: $(grep -c 'warning:' build.log || true)" >> "$GITHUB_STEP_SUMMARY"
+          make install DESTDIR="$RUNNER_TEMP/inst"
+          test -x "$RUNNER_TEMP/inst/usr/local/bin/grab"
+
+      - name: Tests
+        run: |
+          gcc $DEFINES -O1 -g -w -fopenmp main.c .github/ci/wrap.c -o grab-test \
+            -Wl,--wrap=fopen,--wrap=open,--wrap=ioctl,--wrap=connect -ljpeg -lpng -lz $TEST_LIBS
+          python3 .github/ci/test_grab.py ./grab-test $SWITCHES
+
+      - name: Tests under ASan
+        # also when the plain run failed, a sanitizer report says more
+        if: success() || failure()
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: |
+          gcc $DEFINES -O1 -g -w -fno-omit-frame-pointer -fsanitize=address main.c .github/ci/wrap.c -o grab-test \
+            -Wl,--wrap=fopen,--wrap=open,--wrap=ioctl,--wrap=connect -ljpeg -lpng -lz $TEST_LIBS
+          python3 .github/ci/test_grab.py ./grab-test $SWITCHES

@@ -1,0 +1,160 @@
+name: Static analysis
+
+# Two static analysers over main.c:
+#   - cppcheck
+#   - clang-tidy  bugprone, cert, clang-analyzer, performance
+#
+# Advisory: findings never fail the run, only a broken analyser does.
+# Results: the job summary (counts per check, then the findings) and an
+# artifact per tool. Once the findings of a severity are fixed, set
+# CPPCHECK_FAIL_ON below (e.g. "error" or "error,warning") to make cppcheck
+# a gate for them.
+
+on:
+  push:
+    paths:
+      - 'main.c'
+      - '.github/workflows/static-analysis.yml'
+  pull_request:
+    paths:
+      - 'main.c'
+      - '.github/workflows/static-analysis.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: static-analysis-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # severities that fail the cppcheck job, comma separated; empty = advisory
+  CPPCHECK_FAIL_ON: ''
+  # clang-tidy checks. Disabled, with the reason:
+  #  bugprone-easily-swappable-parameters  any two adjacent int parameters
+  #  bugprone-narrowing-conversions        sizes and colour values (by design)
+  #  bugprone-assignment-in-if-condition   if ((x = f()) ...) idiom
+  #  cert-err33-c                          every unchecked fprintf / fcntl
+  #  clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling
+  #                                        every memset / sscanf (Annex K)
+  CLANG_TIDY_CHECKS: >-
+    -*,bugprone-*,cert-*,clang-analyzer-*,performance-*,
+    -bugprone-easily-swappable-parameters,-bugprone-narrowing-conversions,
+    -bugprone-assignment-in-if-condition,-cert-err33-c,
+    -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling
+
+jobs:
+  cppcheck:
+    name: cppcheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    - name: Install cppcheck
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -y -q cppcheck
+        cppcheck --version
+
+    - name: cppcheck
+      run: |
+        out="$RUNNER_TEMP/cppcheck"
+        mkdir -p "$out"
+        cppcheck --enable=warning,performance,portability,style --inconclusive \
+          --std=c11 --language=c --platform=unix64 \
+          --inline-suppr \
+          --suppress=missingIncludeSystem --suppress=missingInclude \
+          --suppress=nullPointerOutOfMemory \
+          -j"$(nproc)" \
+          --template='{file}:{line}:{column}: {severity}: {id}: {message}' \
+          main.c \
+          2> "$out/cppcheck.txt" > "$out/cppcheck.log"
+        sort -u -o "$out/cppcheck.txt" "$out/cppcheck.txt"
+        {
+          echo "### cppcheck: $(wc -l < "$out/cppcheck.txt") findings"
+          echo '| count | severity: check |'
+          echo '|---|---|'
+          awk -F': ' '{print $2": "$3}' "$out/cppcheck.txt" | sort | uniq -c | sort -nr \
+            | awk '{c=$1; $1=""; print "| " c " |" $0 " |"}'
+          echo
+          echo '<details><summary>findings (error and warning)</summary>'
+          echo
+          echo '```'
+          grep -E ': (error|warning): ' "$out/cppcheck.txt" || true
+          echo '```'
+          echo '</details>'
+        } >> "$GITHUB_STEP_SUMMARY"
+        # annotations for error / warning
+        grep -E ': (error|warning): ' "$out/cppcheck.txt" \
+          | sed -E 's/^([^:]+):([0-9]+):([0-9]+): (error|warning): ([^:]+): (.*)$/::warning file=\1,line=\2,col=\3,title=cppcheck \5::\6/' || true
+        if [ -n "$CPPCHECK_FAIL_ON" ]; then
+          sev=$(echo "$CPPCHECK_FAIL_ON" | tr ',' '|')
+          if grep -qE ": ($sev): " "$out/cppcheck.txt"; then
+            echo "::error::cppcheck findings of severity $CPPCHECK_FAIL_ON"
+            exit 1
+          fi
+        fi
+
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      if: ${{ !cancelled() }}
+      with:
+        name: static-analysis-cppcheck
+        path: ${{ runner.temp }}/cppcheck
+        if-no-files-found: ignore
+
+  clang-tidy:
+    name: clang-tidy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    - name: Install packages
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -y -q clang clang-tidy libomp-dev \
+          libjpeg-dev libpng-dev zlib1g-dev libwebp-dev
+        clang-tidy --version
+
+    - name: clang-tidy
+      run: |
+        out="$RUNNER_TEMP/clang-tidy"
+        mkdir -p "$out"
+        checks=$(echo "$CLANG_TIDY_CHECKS" | tr -d ' \n')
+        clang-tidy -quiet -checks="$checks" main.c -- -std=gnu17 -fopenmp -DHAVE_WEBP -DOSD_FB_FALLBACK \
+          > "$out/clang-tidy.log" 2>&1 || true
+        # a file that does not compile is an analyser failure, not a finding
+        if grep -E 'error: .*\[clang-diagnostic-error\]' "$out/clang-tidy.log" > "$out/compile-errors.txt"; then
+          echo "::error title=clang-tidy::sources do not compile for clang-tidy"
+          head -30 "$out/compile-errors.txt"
+          exit 1
+        fi
+        grep -E '^[^ ]+:[0-9]+:[0-9]+: (warning|error): .*\[[A-Za-z0-9.,-]+\]$' "$out/clang-tidy.log" \
+          | sed "s|^$PWD/||" | sort -u > "$out/clang-tidy.txt" || true
+        {
+          echo "### clang-tidy: $(wc -l < "$out/clang-tidy.txt") findings"
+          echo '| count | check |'
+          echo '|---|---|'
+          sed -E 's/.*\[([^]]+)\]$/\1/' "$out/clang-tidy.txt" | sort | uniq -c | sort -nr \
+            | awk '{print "| " $1 " | " $2 " |"}'
+          echo
+          echo '<details><summary>findings</summary>'
+          echo
+          echo '```'
+          cat "$out/clang-tidy.txt"
+          echo '```'
+          echo '</details>'
+        } >> "$GITHUB_STEP_SUMMARY"
+
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      if: ${{ !cancelled() }}
+      with:
+        name: static-analysis-clang-tidy
+        path: ${{ runner.temp }}/clang-tidy
+        if-no-files-found: ignore

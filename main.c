@@ -3625,7 +3625,6 @@ static void getvideo_hisi_3716vo(unsigned char *video, int *xres, int *yres)
 	}
 
 	ret = pfnTdeEndJob(job, 1, 1, 1000);
-	job = -1;
 	if (ret != HI_SUCCESS) {
 		fprintf(stderr, "getvideo_hisi_3716vo: HI_TDE2_EndJob failed: 0x%x\n", ret);
 		goto cleanup_capture;
@@ -4079,7 +4078,6 @@ out:
 void getvideo(unsigned char *video, int *xres, int *yres)
 {
 	int mem_fd;
-	//unsigned char *memory;
 	void *memory;
 	unsigned char *luma = NULL;
 	unsigned char *chroma = NULL;
@@ -4156,9 +4154,6 @@ void getvideo(unsigned char *video, int *xres, int *yres)
 			}
 			return;
 		}
-
-		//fprintf(stderr, "Stride: %d Res: %d\n",stride,res);
-		//fprintf(stderr, "Adr: %X Adr2: %X OFS: %d %d\n",adr,adr2,ofs,ofs2);
 
 		luma = (unsigned char *)malloc(stride*(ofs));
 		chroma = (unsigned char *)malloc(stride * ofs2);
@@ -4245,8 +4240,6 @@ void getvideo(unsigned char *video, int *xres, int *yres)
 
 				if (i + DMA_BLOCKSIZE > tmp_size)
 					tmp_len = tmp_size - i;
-
-				//fprintf(stderr, "DMACopy: %x (%d) size: %d\n", adr+i, i, tmp_len);
 
 				descriptor[0] = /* READ */ adr + i;
 				descriptor[1] = /* WRITE */ SPARE_RAM + 0x1000;
@@ -4550,7 +4543,6 @@ void getvideo(unsigned char *video, int *xres, int *yres)
 		for (t = 0; t < count; ++t)
 		{
 			unsigned char* p = luma + (4 * t);
-			unsigned char t;
 			SWAP(p[0], p[3]);
 			SWAP(p[1], p[2]);
 		}
@@ -4559,7 +4551,6 @@ void getvideo(unsigned char *video, int *xres, int *yres)
 		for (t = 0; t < count; ++t)
 		{
 			unsigned char* p = chroma + (4 * t);
-			unsigned char t;
 			SWAP(p[0], p[3]);
 			SWAP(p[1], p[2]);
 		}
@@ -4677,7 +4668,6 @@ dmerr:
 #define AMVIDEOCAP_IOW_SET_START_CAPTURE _IOW(AMVIDEOCAP_IOC_MAGIC, 0x32, int)
 
 		int fd;
-		int ret;
 		char *mbuf;
 
 		// Init output variables
@@ -4729,12 +4719,12 @@ dmerr:
 	else if (stb_type == AZBOX863x || stb_type == AZBOX865x)
 	{
 
-	  unsigned char *infos = 0 ,*lyuv = 0, *ptr;
+	  unsigned char *infos = 0, *ptr;
 	  int fd, len = 0, x, y;
 	  unsigned int	chroma_w, chroma_h;
 	  unsigned int	luma_w, luma_h;
 	  unsigned int	luma_width, chroma_width;
-	  unsigned int	luma_size_tile, chroma_size_tile;
+	  unsigned int	luma_size_tile;
 	  unsigned char  *pluma;
 	  unsigned char  *pchroma;
 
@@ -4764,13 +4754,9 @@ dmerr:
 	    if (stb_type == AZBOX863x) {
 
 		luma_size_tile	= (((luma_w + 127)/128)*128) *  (((luma_h + 31)/32)*32);
-
-		chroma_size_tile	= (((chroma_w + 127)/128)*128) * (((chroma_h + 31)/32)*32);
 	     } else {
 
 		luma_size_tile	= (((luma_w + 255)/256)*256) *  (((luma_h + 31)/32)*32);
-
-		chroma_size_tile	= (((chroma_w + 255)/256)*256) * (((chroma_h + 31)/32)*32);
 	     }
 
 	     pluma = infos + 24;
@@ -5133,12 +5119,10 @@ dmerr:
 		const unsigned char* frame_l = memory; // luma frame from video decoder
 		const unsigned char* frame_c = memory + offset; // chroma frame from video decoder
 
-		int xtmp,ytmp,ysub,xsub;
+		int ytmp,ysub,xsub;
 		const int ypart=32;
 		const int xpart=128;
-		int oe2=0;
 		int ysubcount=res/32;
-		int ysubchromacount=res/64;
 
 		// "decode" luma/chroma, there are 128x32pixel blocks inside the decoder mem
 		for (ysub=0; ysub<=ysubcount; ysub++)
@@ -5528,7 +5512,7 @@ static int osd_has_pixels(const unsigned char *osd, int xres, int yres)
 
 void getosd(unsigned char *osd, int *xres, int *yres)
 {
-	int fb,x,y,pos,pos1,pos2,ofs;
+	int fb,x,y,pos1,pos2,ofs;
 	unsigned char *lfb;
 	struct fb_fix_screeninfo fix_screeninfo;
 	struct fb_var_screeninfo var_screeninfo;
@@ -5648,7 +5632,7 @@ void getosd(unsigned char *osd, int *xres, int *yres)
 		unsigned short color;
 
 		// get 16bit framebuffer
-		pos=pos1=pos2=0;
+		pos1=pos2=0;
 		ofs=fix_screeninfo.line_length-(var_screeninfo.xres*2);
 		for (y=0; y < var_screeninfo.yres; y+=1)
 		{
@@ -5731,7 +5715,7 @@ void getosd(unsigned char *osd, int *xres, int *yres)
 		close(mem_fd);
 
 		// get 8bit framebuffer
-		pos=pos1=pos2=0;
+		pos1=pos2=0;
 		ofs=fix_screeninfo.line_length-(var_screeninfo.xres);
 		for (y=0; y < var_screeninfo.yres; y+=1)
 		{

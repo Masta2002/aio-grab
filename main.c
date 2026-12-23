@@ -4017,13 +4017,19 @@ void getvideo_hisi(unsigned char *video, int *xres, int *yres)
 void getvideo2(unsigned char *video, int *xres, int *yres)
 {
 	char buf[256];
-	sprintf(buf, "/dev/dvb/adapter0/video%d", video_dev);
+	snprintf(buf, sizeof(buf), "/dev/dvb/adapter0/video%d", video_dev);
 	int fd_video = open(buf, O_RDONLY);
 	if (fd_video < 0) {
 		fprintf(stderr, "could not open %s\n", buf);
 		return;
 	}
 	ssize_t r = read(fd_video, video, 1920 * 1080 * 3);
+	if (r < 0)
+	{
+		fprintf(stderr, "could not read %s: %s\n", buf, strerror(errno));
+		close(fd_video);
+		return;
+	}
 	close(fd_video);
 	*xres = 1920;
 	*yres = 1080;

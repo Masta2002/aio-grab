@@ -50,6 +50,7 @@ Feel free to use the code for your own projects. See LICENSE file for details.
 #include <dlfcn.h>
 #include <dirent.h>
 #include <errno.h>
+#include <limits.h>
 #include <elf.h>
 #include <endian.h>
 
@@ -1544,6 +1545,21 @@ static void print_usage(void)
 		"If no filename is given /tmp/screenshot.[bmp/jpg/png] will be used.\n");
 }
 
+/* the number of an option, everything else is an error */
+static int parse_number(int option, const char *text, int *number)
+{
+	char *end;
+	errno = 0;
+	long value = strtol(text, &end, 10);
+	if (end == text || *end || errno || value < INT_MIN || value > INT_MAX)
+	{
+		fprintf(stderr, "Error: -%c needs a number, not '%s'!\n", option, text);
+		return -1;
+	}
+	*number = (int)value;
+	return 0;
+}
+
 static int parse_options(int argc, char **argv, struct grab_options *opt)
 {
 	int c;
@@ -1560,7 +1576,8 @@ static int parse_options(int argc, char **argv, struct grab_options *opt)
 				opt->osd_only = 0;
 				break;
 			case 'i': // Video device
-				video_dev = atoi(optarg);
+				if (parse_number(c, optarg, &video_dev) < 0)
+					return -1;
 				break;
 			case 'd': // always use OSD resolution
 				opt->use_osd_res = 1;
@@ -1572,7 +1589,8 @@ static int parse_options(int argc, char **argv, struct grab_options *opt)
 			case 'r': // use given resolution
 			{
 				const int max_width = (stb_supports_uhd_grab_buffers() || e2egl_capture_available()) ? 3840 : 1920;
-				opt->width = atoi(optarg);
+				if (parse_number(c, optarg, &opt->width) < 0)
+					return -1;
 				if (opt->width < 0 || opt->width > max_width)
 				{
 					fprintf(stderr, "Error: -r (size) is limited to %d pixels!\n", max_width);
@@ -1596,7 +1614,8 @@ static int parse_options(int argc, char **argv, struct grab_options *opt)
 				break;
 			case 'j': // use jpg file format
 				opt->format = FORMAT_JPG;
-				opt->jpg_quality = atoi(optarg);
+				if (parse_number(c, optarg, &opt->jpg_quality) < 0)
+					return -1;
 				if (opt->filename)
 					opt->filename = "/tmp/screenshot.jpg";
 				break;
@@ -1604,7 +1623,8 @@ static int parse_options(int argc, char **argv, struct grab_options *opt)
 				opt->no_aspect = 1;
 				break;
 			case 'z': // png compression level
-				opt->png_level = atoi(optarg);
+				if (parse_number(c, optarg, &opt->png_level) < 0)
+					return -1;
 				if (opt->png_level < 0 || opt->png_level > 9)
 				{
 					fprintf(stderr, "Error: -z (level) must be between 0 and 9!\n");

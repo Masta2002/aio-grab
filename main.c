@@ -50,6 +50,7 @@ Feel free to use the code for your own projects. See LICENSE file for details.
 #include <dlfcn.h>
 #include <dirent.h>
 #include <errno.h>
+#include <limits.h>
 #include <elf.h>
 #include <endian.h>
 
@@ -109,8 +110,20 @@ Feel free to use the code for your own projects. See LICENSE file for details.
 #define FALLTHROUGH do {} while (0)
 #endif
 
-#define CLAMP(x)    (((x) < 0) ? 0 : (((x) > 255) ? 255 : (x)))
-#define SWAP(x,y)	do { (x) ^= (y); (y) ^= (x); (x) ^= (y); } while (0)
+static inline int clamp255(int x)
+{
+	return x < 0 ? 0 : (x > 255 ? 255 : x);
+}
+
+/* the decoders store the bytes of every 32 bit word the other way round */
+static inline void reverse4(unsigned char *p)
+{
+	const unsigned char p0 = p[0], p1 = p[1];
+	p[0] = p[3];
+	p[1] = p[2];
+	p[2] = p1;
+	p[3] = p0;
+}
 
 #define RED565(x)    ((((x) >> (11 )) & 0x1f) << 3)
 #define GREEN565(x)  ((((x) >> (5 )) & 0x3f) << 2)
@@ -193,9 +206,9 @@ static int grab_ffmpeg_backend_should_autouse(int *src_w, int *src_h);
 static int grab_ffmpeg_getvideo_frame(unsigned char *video, int *xres, int *yres, int width, const char *input_override);
 
 #if !defined(__sh__)
-static enum {UNKNOWN, DMNEW, GTXCOMBO, WETEK, DREAMVIDEO, AZBOX863x, AZBOX865x, PALLAS, VULCAN, XILLEON, BRCM7400, BRCM7401, BRCM7405, BRCM7325, BRCM7335, BRCM7346, BRCM7358, BRCM7362, BRCM7241, BRCM7251, BRCM7252, BRCM7252S, BRCM7356, BRCM7424, BRCM7425, BRCM7435, BRCM7444, BRCM7552, BRCM7581, BRCM7583, BRCM7584, BRCM72604VU, BRCM72604, BRCM7278, BRCM75845, BRCM7366, BRCM73625, BRCM73565, BRCM7439DAGS, BRCM7439, HISIL_ARM, HISI_3716MV410, HISI_3716MV430, HISI_3798CV200, HISI_3798MV200, HISI_3798MV300} stb_type = UNKNOWN;
+static enum stb_model {UNKNOWN, DMNEW, GTXCOMBO, WETEK, DREAMVIDEO, AZBOX863x, AZBOX865x, PALLAS, VULCAN, XILLEON, BRCM7400, BRCM7401, BRCM7405, BRCM7325, BRCM7335, BRCM7346, BRCM7358, BRCM7362, BRCM7241, BRCM7251, BRCM7252, BRCM7252S, BRCM7356, BRCM7424, BRCM7425, BRCM7435, BRCM7444, BRCM7552, BRCM7581, BRCM7583, BRCM7584, BRCM72604VU, BRCM72604, BRCM7278, BRCM75845, BRCM7366, BRCM73625, BRCM73565, BRCM7439DAGS, BRCM7439, HISIL_ARM, HISI_3716MV410, HISI_3716MV430, HISI_3798CV200, HISI_3798MV200, HISI_3798MV300} stb_type = UNKNOWN;
 #else
-static enum {UNKNOWN, DMNEW, GTXCOMBO, WETEK, DREAMVIDEO, AZBOX863x, AZBOX865x, ST, PALLAS, VULCAN, XILLEON, BRCM7400, BRCM7401, BRCM7405, BRCM7325, BRCM7335, BRCM7346, BRCM7358, BRCM7362, BRCM7241, BRCM7251, BRCM7252, BRCM7252S, BRCM7356, BRCM7424, BRCM7425, BRCM7435, BRCM7444, BRCM7552, BRCM7581, BRCM7583, BRCM7584, BRCM72604VU, BRCM72604, BRCM7278, BRCM75845, BRCM7366, BRCM73625, BRCM73565, BRCM7439DAGS, BRCM7439, HISIL_ARM, HISI_3716MV410, HISI_3716MV430, HISI_3798CV200, HISI_3798MV200, HISI_3798MV300} stb_type = UNKNOWN;
+static enum stb_model {UNKNOWN, DMNEW, GTXCOMBO, WETEK, DREAMVIDEO, AZBOX863x, AZBOX865x, ST, PALLAS, VULCAN, XILLEON, BRCM7400, BRCM7401, BRCM7405, BRCM7325, BRCM7335, BRCM7346, BRCM7358, BRCM7362, BRCM7241, BRCM7251, BRCM7252, BRCM7252S, BRCM7356, BRCM7424, BRCM7425, BRCM7435, BRCM7444, BRCM7552, BRCM7581, BRCM7583, BRCM7584, BRCM72604VU, BRCM72604, BRCM7278, BRCM75845, BRCM7366, BRCM73625, BRCM73565, BRCM7439DAGS, BRCM7439, HISIL_ARM, HISI_3716MV410, HISI_3716MV430, HISI_3798CV200, HISI_3798MV200, HISI_3798MV300} stb_type = UNKNOWN;
 #endif
 
 static int stb_supports_uhd_grab_buffers(void)
@@ -1410,428 +1423,153 @@ static int grab_ffmpeg_getvideo_frame(unsigned char *video, int *xres, int *yres
 	return ret;
 }
 
-// main program
+// receiver detection
 
-int main(int argc, char **argv)
+#define STB_WORD 1 // the whole line has to match, not only a part of it
+#define STB_CASE 2 // case sensitive
+
+struct stb_name
 {
-	int xres_v = 0, yres_v = 0, xres_o = 0, yres_o = 0, xres = 0, yres = 0, aspect;
-	int c,osd_only,video_only,use_osd_res,width,use_png,use_jpg,jpg_quality,no_aspect,use_letterbox,use_ffmpeg_video_backend;
+	const char *file;
+	const char *name;
+	int flags;
+	enum stb_model model;
+};
 
-	// we use fast resize as standard now
-	resize = &fast_resize;
-
-	osd_only=video_only=use_osd_res=width=use_png=use_jpg=no_aspect=use_letterbox=use_ffmpeg_video_backend=0;
-	int use_amlvideo2 = 0, amlvideo2_vd1 = 0, aml_composited_all = 0;
-	jpg_quality=50;
-	int png_level = -1; // libpng default
-	aspect=1;
-
-	int dst_left = 0, dst_top = 0, dst_width = 0, dst_height = 0;
-	int vbuf_w = 0, vbuf_h = 0;
-	int dst_is_osd_pixels = 0;   
-	int aml_axis_active   = 0; 
-	int axis_debug        = 0;
-
-	if (getenv("GRAB_AXIS_DEBUG") && *getenv("GRAB_AXIS_DEBUG"))
-		axis_debug = 1;
-
-	unsigned char *video, *osd, *output;
-	int output_bytes=3;
-	int hisi_composited_all = 0;
-
-	const char* filename = "/tmp/screenshot.bmp";
-
-	// detect STB
-	char buf[256];
-	FILE *fp = fopen("/proc/fb","r");
-	if (!fp)
-	{
-		fprintf(stderr, "No framebuffer, unknown STB .. quit.\n");
-		return 1;
-	}
-
-	while (fgets(buf,sizeof(buf),fp))
-	{
-		if (strcasestr(buf,"VULCAN")) stb_type=VULCAN;
-		if (strcasestr(buf,"PALLAS")) stb_type=PALLAS;
-		if (strcasestr(buf,"XILLEON")) stb_type=XILLEON;
-		if (strcasestr(buf,"EM863x")) stb_type=AZBOX863x;
-		if (strcasestr(buf,"EM865x")) stb_type=AZBOX865x;
+/*
+ * The files are read from top to bottom until a name matches. Within a file
+ * the first match counts, so a longer name has to stand before the shorter one
+ * it contains (7252S before 7252). A new receiver is a new line here.
+ */
+static const struct stb_name stb_names[] = {
+	{"/proc/fb", "VULCAN", 0, VULCAN},
+	{"/proc/fb", "PALLAS", 0, PALLAS},
+	{"/proc/fb", "XILLEON", 0, XILLEON},
+	{"/proc/fb", "EM863x", 0, AZBOX863x},
+	{"/proc/fb", "EM865x", 0, AZBOX865x},
 #if defined(__sh__)
-		if (strcasestr(buf,"STi") || strcasestr(buf,"STx")) stb_type=ST;
+	{"/proc/fb", "STi", 0, ST},
+	{"/proc/fb", "STx", 0, ST},
 #endif
-	}
-	fclose(fp);
-	
-	if (stb_type == UNKNOWN)
-	{
-		FILE *file = fopen("/proc/stb/info/vumodel", "r");
-		if (file)
-		{
-			char line[32];
-			while (fgets(line, sizeof(line), file))
-			{
-				if (strcasestr(line,"zero4k"))
-				{
-					stb_type = BRCM72604VU;
-					break;
-				}
-			}
-			fclose(file);
-		}
-	}
 
-	if (stb_type == UNKNOWN)
+	{"/proc/stb/info/vumodel", "zero4k", 0, BRCM72604VU},
+
+	/* Amlogic SM1 driver stack (GTX video capture): recognised by the SoC
+	 * (S905X3, S905D3, S905Y3), whatever the receiver model. */
+	{"/proc/stb/info/chipset", "s905x3", STB_WORD, GTXCOMBO},
+	{"/proc/stb/info/chipset", "s905d3", STB_WORD, GTXCOMBO},
+	{"/proc/stb/info/chipset", "s905y3", STB_WORD, GTXCOMBO},
+
+	{"/proc/stb/info/boxtype", "gtcombo", STB_WORD | STB_CASE, GTXCOMBO},
+	{"/proc/stb/info/boxtype", "gtxcombo", STB_WORD | STB_CASE, GTXCOMBO},
+	{"/proc/stb/info/boxtype", "osmio4k", 0, BRCM72604VU},
+
+	{"/proc/stb/info/hwmodel", "force3", 0, BRCM7439DAGS},
+	{"/proc/stb/info/hwmodel", "tmtwin4k", 0, BRCM7439DAGS},
+	{"/proc/stb/info/hwmodel", "revo4k", 0, BRCM7439DAGS},
+	{"/proc/stb/info/hwmodel", "galaxy4k", 0, BRCM7439DAGS},
+	{"/proc/stb/info/hwmodel", "tm4ksuper", 0, BRCM7439DAGS},
+	{"/proc/stb/info/hwmodel", "lunix3-4k", 0, BRCM7439DAGS},
+	{"/proc/stb/info/hwmodel", "valalinux4k", 0, BRCM7439DAGS},
+
+	{"/proc/stb/info/chipset", "7400", STB_CASE, BRCM7400},
+	{"/proc/stb/info/chipset", "7401", STB_CASE, BRCM7401},
+	{"/proc/stb/info/chipset", "7403", STB_CASE, BRCM7401},
+	{"/proc/stb/info/chipset", "7405", STB_CASE, BRCM7405},
+	{"/proc/stb/info/chipset", "7413", STB_CASE, BRCM7405},
+	{"/proc/stb/info/chipset", "7335", STB_CASE, BRCM7335},
+	{"/proc/stb/info/chipset", "7325", STB_CASE, BRCM7325},
+	{"/proc/stb/info/chipset", "7346", STB_CASE, BRCM7346},
+	{"/proc/stb/info/chipset", "7358", STB_CASE, BRCM7358},
+	{"/proc/stb/info/chipset", "73625", STB_CASE, BRCM73625},
+	{"/proc/stb/info/chipset", "7362", STB_CASE, BRCM7362},
+	{"/proc/stb/info/chipset", "7241", STB_CASE, BRCM7241},
+	{"/proc/stb/info/chipset", "7251", STB_CASE, BRCM7251},
+	{"/proc/stb/info/chipset", "7252S", STB_CASE, BRCM7252S},
+	{"/proc/stb/info/chipset", "7252", STB_CASE, BRCM7252},
+	{"/proc/stb/info/chipset", "7278", STB_CASE, BRCM7278},
+	{"/proc/stb/info/chipset", "73565", STB_CASE, BRCM73565},
+	{"/proc/stb/info/chipset", "7356", STB_CASE, BRCM7356},
+	{"/proc/stb/info/chipset", "7424", STB_CASE, BRCM7424},
+	{"/proc/stb/info/chipset", "7425", STB_CASE, BRCM7425},
+	{"/proc/stb/info/chipset", "7435", STB_CASE, BRCM7435},
+	{"/proc/stb/info/chipset", "7444", STB_CASE, BRCM7444},
+	{"/proc/stb/info/chipset", "7552", STB_CASE, BRCM7552},
+	{"/proc/stb/info/chipset", "7581", STB_CASE, BRCM7581},
+	{"/proc/stb/info/chipset", "7583", STB_CASE, BRCM7583},
+	{"/proc/stb/info/chipset", "72604", STB_CASE, BRCM72604},
+	{"/proc/stb/info/chipset", "75845", STB_CASE, BRCM75845},
+	{"/proc/stb/info/chipset", "7584", STB_CASE, BRCM7584},
+	{"/proc/stb/info/chipset", "7366", STB_CASE, BRCM7366},
+	{"/proc/stb/info/chipset", "7376", STB_CASE, BRCM7366},
+	/* Legacy HiSilicon images report e.g. "hi3798mv200" or "hi3716mv430" and
+	 * must stay on the existing HISIL_ARM path. New-format HiSi chipset
+	 * strings do not have the leading "hi" prefix and are routed per chip. */
+	{"/proc/stb/info/chipset", "hi3798", STB_CASE, HISIL_ARM},
+	{"/proc/stb/info/chipset", "hi3716", STB_CASE, HISIL_ARM},
+	{"/proc/stb/info/chipset", "3716mv410", STB_CASE, HISI_3716MV410},
+	{"/proc/stb/info/chipset", "3716mv430", STB_CASE, HISI_3716MV430},
+	{"/proc/stb/info/chipset", "3798cv200", STB_CASE, HISI_3798CV200},
+	{"/proc/stb/info/chipset", "3798mv200", STB_CASE, HISI_3798MV200},
+	{"/proc/stb/info/chipset", "3798mv300", STB_CASE, HISI_3798MV300},
+	{"/proc/stb/info/chipset", "Meson-6", STB_CASE, WETEK},
+
+	{"/proc/stb/info/model", "DM500HD", 0, BRCM7405},
+	{"/proc/stb/info/model", "DM800SE", 0, BRCM7405},
+	{"/proc/stb/info/model", "DM7020HD", 0, BRCM7405},
+	{"/proc/stb/info/model", "DM7080", 0, BRCM7435},
+	{"/proc/stb/info/model", "DM820", 0, BRCM7435},
+	{"/proc/stb/info/model", "DM520", 0, BRCM73625},
+	{"/proc/stb/info/model", "DM525", 0, BRCM73625},
+	{"/proc/stb/info/model", "DM8000", 0, BRCM7400},
+	{"/proc/stb/info/model", "DM800", 0, BRCM7401},
+	{"/proc/stb/info/model", "DM900", 0, BRCM7439},
+	{"/proc/stb/info/model", "DM920", 0, BRCM7439},
+	{"/proc/stb/info/model", "ONE", 0, DMNEW},
+	{"/proc/stb/info/model", "TWO", 0, DMNEW},
+};
+
+static int stb_name_matches(const struct stb_name *entry, const char *line)
+{
+	if (entry->flags & STB_WORD)
+		return ((entry->flags & STB_CASE) ? strcmp(line, entry->name) : strcasecmp(line, entry->name)) == 0;
+	return ((entry->flags & STB_CASE) ? strstr(line, entry->name) : strcasestr(line, entry->name)) != NULL;
+}
+
+static enum stb_model detect_stb(void)
+{
+	const size_t count = sizeof(stb_names) / sizeof(stb_names[0]);
+	enum stb_model model = UNKNOWN;
+	size_t first = 0;
+
+	while (model == UNKNOWN && first < count)
 	{
-		/* Amlogic SM1 driver stack (GTX video capture): recognised by the
-		 * SoC (S905X3, S905D3, S905Y3), whatever the receiver model. */
-		FILE *file = fopen("/proc/stb/info/chipset", "r");
+		// the entries of one file
+		size_t last = first;
+		while (last < count && !strcmp(stb_names[last].file, stb_names[first].file))
+			last++;
+
+		FILE *file = fopen(stb_names[first].file, "r");
 		if (file)
 		{
-			char line[32];
-			if (fgets(line, sizeof(line), file))
+			char line[256];
+			while (model == UNKNOWN && fgets(line, sizeof(line), file))
 			{
 				line[strcspn(line, "\r\n")] = '\0';
-				if (strcasecmp(line, "s905x3") == 0 || strcasecmp(line, "s905d3") == 0 ||
-				    strcasecmp(line, "s905y3") == 0)
-					stb_type = GTXCOMBO;
+				for (size_t i = first; i < last && model == UNKNOWN; i++)
+					if (stb_name_matches(&stb_names[i], line))
+						model = stb_names[i].model;
 			}
 			fclose(file);
 		}
+		first = last;
 	}
+	return model;
+}
 
-	if (stb_type == UNKNOWN)
-	{
-		FILE *file = fopen("/proc/stb/info/boxtype", "r");
-		if (file)
-		{
-			char line[32];
-			while (fgets(line, sizeof(line), file))
-			{
-				line[strcspn(line, "\r\n")] = '\0';
-				if (strcmp(line, "gtcombo") == 0 || strcmp(line, "gtxcombo") == 0)
-				{
-					stb_type = GTXCOMBO;
-					break;
-				}
-				if (strcasestr(line,"osmio4k"))
-				{
-					stb_type = BRCM72604VU;
-					break;
-				}
-			}
-			fclose(file);
-		}
-	}
-
-	if (stb_type == UNKNOWN)
-	{
-		FILE *file = fopen("/proc/stb/info/hwmodel", "r");
-		if (file)
-		{
-			char line[32];
-			while (fgets(line, sizeof(line), file))
-			{
-				if (strcasestr(line,"force3"))
-				{
-					stb_type = BRCM7439DAGS;
-					break;
-				}
-				if (strcasestr(line,"tmtwin4k"))
-				{
-					stb_type = BRCM7439DAGS;
-					break;
-				}
-				if (strcasestr(line,"revo4k"))
-				{
-					stb_type = BRCM7439DAGS;
-					break;
-				}
-				if (strcasestr(line,"galaxy4k"))
-				{
-					stb_type = BRCM7439DAGS;
-					break;
-				}
-				if (strcasestr(line,"tm4ksuper"))
-				{
-					stb_type = BRCM7439DAGS;
-					break;
-				}
-				if (strcasestr(line,"lunix3-4k"))
-				{
-					stb_type = BRCM7439DAGS;
-					break;
-				}
-				if (strcasestr(line,"valalinux4k"))
-				{
-					stb_type = BRCM7439DAGS;
-					break;
-				}
-			}
-			fclose(file);
-		}
-	}
-
-	if (stb_type == UNKNOWN)
-	{
-		FILE *file = fopen("/proc/stb/info/chipset", "r");
-		if (file)
-		{
-			char line[32];
-			while (fgets(line, sizeof(line), file))
-			{
-				if (strstr(line,"7400"))
-				{
-					stb_type = BRCM7400;
-					break;
-				}
-				else if (strstr(line,"7401"))
-				{
-					stb_type = BRCM7401;
-					break;
-				}
-				else if (strstr(line,"7403"))
-				{
-					stb_type = BRCM7401;
-					break;
-				}
-				else if (strstr(line,"7405"))
-				{
-					stb_type = BRCM7405;
-					break;
-				}
-				else if (strstr(line,"7413"))
-				{
-					stb_type = BRCM7405;
-					break;
-				}
-				else if (strstr(line,"7335"))
-				{
-					stb_type = BRCM7335;
-					break;
-				}
-				else if (strstr(line,"7325"))
-				{
-					stb_type = BRCM7325;
-					break;
-				}
-				else if (strstr(line,"7346"))
-				{
-					stb_type = BRCM7346;
-					break;
-				}
-				else if (strstr(line,"7358"))
-				{
-					stb_type = BRCM7358;
-					break;
-				}
-				else if (strstr(line,"73625"))
-				{
-					stb_type = BRCM73625;
-					break;
-				}
-				else if (strstr(line,"7362"))
-				{
-					stb_type = BRCM7362;
-					break;
-				}
-				else if (strstr(line,"7241"))
-				{
-					stb_type = BRCM7241;
-					break;
-				}
-				else if (strstr(line,"7251"))
-				{
-					stb_type = BRCM7251;
-					break;
-				}
-				else if (strstr(line,"7252S"))
-				{
-					stb_type = BRCM7252S;
-					break;
-				}
-				else if (strstr(line,"7252"))
-				{
-					stb_type = BRCM7252;
-					break;
-				}
-				else if (strstr(line,"7278"))
-				{
-					stb_type = BRCM7278;
-					break;
-				}
-				else if (strstr(line,"73565"))
-				{
-					stb_type = BRCM73565;
-					break;
-				}
-				else if (strstr(line,"7356"))
-				{
-					stb_type = BRCM7356;
-					break;
-				}
-				else if (strstr(line,"7424"))
-				{
-					stb_type = BRCM7424;
-					break;
-				}
-				else if (strstr(line,"7425"))
-				{
-					stb_type = BRCM7425;
-					break;
-				}
-				else if (strstr(line,"7435"))
-				{
-					stb_type = BRCM7435;
-					break;
-				}
-				else if (strstr(line,"7444"))
-				{
-					stb_type = BRCM7444;
-					break;
-				}
-				else if (strstr(line,"7552"))
-				{
-					stb_type = BRCM7552;
-					break;
-				}
-				else if (strstr(line,"7581"))
-				{
-					stb_type = BRCM7581;
-					break;
-				}
-				else if (strstr(line,"7583"))
-				{
-					stb_type = BRCM7583;
-					break;
-				}
-				else if (strstr(line,"72604"))
-				{
-					stb_type = BRCM72604;
-					break;
-				}
-				else if (strstr(line,"75845"))
-				{
-					stb_type = BRCM75845;
-					break;
-				}
-				else if (strstr(line,"7584"))
-				{
-					stb_type = BRCM7584;
-					break;
-				}
-				else if (strstr(line,"7366"))
-				{
-					stb_type = BRCM7366;
-					break;
-				}
-				else if (strstr(line,"7376"))
-				{
-					stb_type = BRCM7366;
-					break;
-				}
-				else if (strstr(line,"hi3798") || strstr(line,"hi3716"))
-				{
-					/* Legacy HiSilicon images report e.g. "hi3798mv200" or
-					 * "hi3716mv430" and must stay on the existing HISIL_ARM
-					 * path. New-format HiSi chipset strings do not have the
-					 * leading "hi" prefix and are routed per chip below.
-					 */
-					stb_type = HISIL_ARM;
-					break;
-				}
-				else if (strstr(line,"3716mv410"))
-				{
-					stb_type = HISI_3716MV410;
-					break;
-				}
-				else if (strstr(line,"3716mv430"))
-				{
-					stb_type = HISI_3716MV430;
-					break;
-				}
-				else if (strstr(line,"3798cv200"))
-				{
-					stb_type = HISI_3798CV200;
-					break;
-				}
-				else if (strstr(line,"3798mv200"))
-				{
-					stb_type = HISI_3798MV200;
-					break;
-				}
-				else if (strstr(line,"3798mv300"))
-				{
-					stb_type = HISI_3798MV300;
-					break;
-				}
-				else if (strstr(line,"Meson-6"))
-				{
-					stb_type = WETEK;
-					break;
-				}
-			}
-			fclose(file);
-		}
-	}
-
-	if (stb_type == UNKNOWN)
-	{
-		FILE *file = fopen("/proc/stb/info/model", "r");
-		if (file)
-		{
-			char line[32];
-			while (fgets(line, sizeof(line), file))
-			{
-				if (strcasestr(line,"DM500HD") || strcasestr(line,"DM800SE") || strcasestr(line,"DM7020HD"))
-				{
-					stb_type = BRCM7405;
-					break;
-				}
-				else if (strcasestr(line,"DM7080") || strcasestr(line,"DM820"))
-				{
-					stb_type = BRCM7435;
-					break;
-				}
-				else if (strcasestr(line, "DM520") || strcasestr(line,"DM525"))
-				{
-					stb_type = BRCM73625;
-					break;
-				}
-				else if (strcasestr(line,"DM8000"))
-				{
-					stb_type = BRCM7400;
-					break;
-				}
-				else if (strcasestr(line,"DM800"))
-				{
-					stb_type = BRCM7401;
-					break;
-				}
-				else if (strcasestr(line,"DM900") || strcasestr(line,"DM920"))
-				{
-					stb_type = BRCM7439;
-					break;
-				}
-				else if (strcasestr(line,"ONE") || strcasestr(line,"TWO"))
-				{
-					stb_type = DMNEW;
-					break;
-				}
-			}
-			fclose(file);
-		}
-	}
-
-	if (stb_type == UNKNOWN && dreamvideo_grab_available())
-		stb_type = DREAMVIDEO;
-
-	if (stb_type == UNKNOWN)
-	{
-		fprintf(stderr, "unknown stb type we can only capture osd\n");
-		osd_only=1;
-	}
-
+/* where the picture is in the memory of the old Broadcom decoders */
+static void set_decoder_registers(void)
+{
 	switch (stb_type)
 	{
 		case BRCM7400:
@@ -1907,133 +1645,199 @@ int main(int argc, char **argv)
 		default:
 			break;
 	}
+}
 
-	// process command line
-	while ((c = getopt (argc, argv, "dhj:lbnopqr:svi:z:")) != -1)
+// command line
+
+enum picture_format {FORMAT_BMP, FORMAT_PNG, FORMAT_JPG};
+
+struct grab_options
+{
+	int osd_only;
+	int video_only;
+	int use_osd_res;
+	int no_aspect;
+	int use_letterbox;
+	int width; // 0: keep the size
+	enum picture_format format;
+	int jpg_quality;
+	int png_level; // -1: libpng default
+	const char *filename; // NULL: stdout
+};
+
+static void print_usage(void)
+{
+	fprintf(stderr,
+		"Usage: grab [commands] [filename]\n\n"
+		"command:\n"
+		"-o only grab osd (e2egl/framebuffer) when using this with png or bmp\n"
+		"   fileformat you will get a 32bit pic with alphachannel\n"
+		"-v only grab video\n"
+		"-i (video device) to grab video (default 0)\n"
+		"-d always use osd resolution (good for skinshots)\n"
+		"-n don't correct 16:9 aspect ratio\n"
+		"-r (size) resize to a fixed width, maximum: 1920, 3840 on e2egl/UHD boxes\n"
+		"-l always 4:3, create letterbox if 16:9\n"
+		"-b use bicubic picture resize (slow but smooth)\n"
+		"-j (quality) produce jpg files instead of bmp (quality 0-100)\n"
+		"-p produce png files instead of bmp\n"
+		"-z (level) png compression 0-9, 1 is fast with larger files (default 6)\n"
+		"-q Quiet mode, don't output debug messages\n"
+		"-s write to stdout instead of a file\n"
+		"-h this help screen\n\n"
+		"If no command is given the complete picture will be grabbed.\n"
+		"If no filename is given /tmp/screenshot.[bmp/jpg/png] will be used.\n");
+}
+
+/* the number of an option, everything else is an error */
+static int parse_number(int option, const char *text, int *number)
+{
+	char *end;
+	errno = 0;
+	long value = strtol(text, &end, 10);
+	if (end == text || *end || errno || value < INT_MIN || value > INT_MAX)
+	{
+		fprintf(stderr, "Error: -%c needs a number, not '%s'!\n", option, text);
+		return -1;
+	}
+	*number = (int)value;
+	return 0;
+}
+
+static int parse_options(int argc, char **argv, struct grab_options *opt)
+{
+	int c;
+	while ((c = getopt(argc, argv, "dhj:lbnopqr:svi:z:")) != -1)
 	{
 		switch (c)
 		{
-			case 'h':
-			case '?':
-				fprintf(stderr,
-					"Usage: grab [commands] [filename]\n\n"
-					"command:\n"
-					"-o only grab osd (e2egl/framebuffer) when using this with png or bmp\n"
-					"   fileformat you will get a 32bit pic with alphachannel\n"
-					"-v only grab video\n"
-					"-i (video device) to grab video (default 0)\n"
-					"-d always use osd resolution (good for skinshots)\n"
-					"-n don't correct 16:9 aspect ratio\n"
-					"-r (size) resize to a fixed width, maximum: 1920, 3840 on e2egl/UHD boxes\n"
-					"-l always 4:3, create letterbox if 16:9\n"
-					"-b use bicubic picture resize (slow but smooth)\n"
-					"-j (quality) produce jpg files instead of bmp (quality 0-100)\n"
-					"-p produce png files instead of bmp\n"
-					"-z (level) png compression 0-9, 1 is fast with larger files (default 6)\n"
-					"-q Quiet mode, don't output debug messages\n"
-					"-s write to stdout instead of a file\n"
-					"-h this help screen\n\n"
-					"If no command is given the complete picture will be grabbed.\n"
-					"If no filename is given /tmp/screenshot.[bmp/jpg/png] will be used.\n");
-				return 1;
 			case 'o': // OSD only
-				osd_only=1;
-				video_only=0;
+				opt->osd_only = 1;
+				opt->video_only = 0;
 				break;
 			case 'v': // Video only
-				video_only=1;
-				osd_only=0;
+				opt->video_only = 1;
+				opt->osd_only = 0;
 				break;
 			case 'i': // Video device
-				video_dev=atoi(optarg);
+				if (parse_number(c, optarg, &video_dev) < 0)
+					return -1;
 				break;
 			case 'd': // always use OSD resolution
-				use_osd_res=1;
-				no_aspect=1;
+				opt->use_osd_res = 1;
+				opt->no_aspect = 1;
 				break;
 			case 'q': // quiet
 				++quiet;
 				break;
 			case 'r': // use given resolution
-				width=atoi(optarg);
+			{
+				const int max_width = (stb_supports_uhd_grab_buffers() || e2egl_capture_available()) ? 3840 : 1920;
+				if (parse_number(c, optarg, &opt->width) < 0)
+					return -1;
+				if (opt->width < 0 || opt->width > max_width)
 				{
-					int max_resize_width = (stb_supports_uhd_grab_buffers() || e2egl_capture_available()) ? 3840 : 1920;
-					if (width < 0 || width > max_resize_width)
-					{
-						fprintf(stderr, "Error: -r (size) is limited to %d pixels!\n", max_resize_width);
-						return 1;
-					}
+					fprintf(stderr, "Error: -r (size) is limited to %d pixels!\n", max_width);
+					return -1;
 				}
 				break;
+			}
 			case 's': // stdout
-				filename = NULL;
+				opt->filename = NULL;
 				break;
 			case 'l': // create letterbox
-				use_letterbox=1;
+				opt->use_letterbox = 1;
 				break;
 			case 'b': // use bicubic resizing
 				resize = &smooth_resize;
 				break;
 			case 'p': // use png file format
-				use_png=1;
-				use_jpg=0;
-				if (filename)
-					filename = "/tmp/screenshot.png";
+				opt->format = FORMAT_PNG;
+				if (opt->filename)
+					opt->filename = "/tmp/screenshot.png";
 				break;
 			case 'j': // use jpg file format
-				use_jpg=1;
-				use_png=0;
-				jpg_quality=atoi(optarg);
-				if (filename)
-					filename = "/tmp/screenshot.jpg";
+				opt->format = FORMAT_JPG;
+				if (parse_number(c, optarg, &opt->jpg_quality) < 0)
+					return -1;
+				if (opt->filename)
+					opt->filename = "/tmp/screenshot.jpg";
 				break;
 			case 'n':
-				no_aspect=1;
+				opt->no_aspect = 1;
 				break;
 			case 'z': // png compression level
-				png_level=atoi(optarg);
-				if (png_level < 0 || png_level > 9)
+				if (parse_number(c, optarg, &opt->png_level) < 0)
+					return -1;
+				if (opt->png_level < 0 || opt->png_level > 9)
 				{
 					fprintf(stderr, "Error: -z (level) must be between 0 and 9!\n");
-					return 1;
+					return -1;
 				}
 				break;
+			default: // -h or an unknown option
+				print_usage();
+				return -1;
 		}
 	}
 	if (optind < argc) // filename
-		filename = argv[optind];
+		opt->filename = argv[optind];
+	return 0;
+}
 
-	/* Use the DreamOS-style ffmpeg stream backend only for the video plane.
-	 * The decoded BGR frame is handed back to aio-grab, so normal BMP/JPG/PNG,
-	 * stdout mode (-s), OSD capture and the existing C combiner still work.
-	 * This is faster for OpenWebif than spawning ffmpeg again for OSD/overlay. */
-	if (!osd_only)
-	{
-		int src_w = 0, src_h = 0;
-		int auto_ffmpeg = grab_ffmpeg_backend_should_autouse(&src_w, &src_h);
-		use_amlvideo2 = amlvideo2_usable();
-		amlvideo2_vd1 = use_amlvideo2 && amlvideo2_vd1_usable();
-		/* amlvideo2 covers the screen grabs; the raw path reads the remaining
-		 * upscaled video only grabs fine unless the frame is AFBC compressed */
-		if (auto_ffmpeg && use_amlvideo2 && !grab_current_video_is_hevc() && src_w <= 1920 && src_h <= 1080)
-			auto_ffmpeg = 0;
-		/* amlvideo2 returns the picture in display size, up to UHD; ffmpeg
-		 * stays as the fallback */
-		int amlvideo2_grabs = use_amlvideo2 && (!video_only || amlvideo2_vd1);
-		if (auto_ffmpeg)
-		{
-			use_ffmpeg_video_backend = 1;
-			/* OpenWebif/grab callers keep the normal syntax. For UHD sources force the
-			 * capture plane down to HD so a plain "grab -v" does not generate a
-			 * huge 3840x2160 image. Explicit -r values above HD are clamped later by
-			 * the ffmpeg backend as well. */
-			if (!amlvideo2_grabs && (src_w > 1920 || src_h > 1080) && (!width || width > 1920))
-				width = 1920;
-			if (!quiet && !amlvideo2_grabs)
-				fprintf(stderr, "Using ffmpeg backend for Dream HEVC/UHD/SD video capture ...\n");
-		}
-	}
+// the steps of a screenshot
 
+struct screenshot
+{
+	unsigned char *video;
+	unsigned char *osd;
+	unsigned char *output;
+	int xres_v, yres_v; // size of the video
+	int xres_o, yres_o; // size of the OSD
+	int xres, yres; // size of the output
+	int output_bytes; // per pixel, 4 with the alpha channel of the OSD
+	int aspect;
+	int composited; // video holds the complete screen
+	// how to get the video on DreamOne / DreamTwo
+	int use_amlvideo2;
+	int amlvideo2_vd1;
+	int use_ffmpeg;
+};
+
+/* Use the DreamOS-style ffmpeg stream backend only for the video plane.
+ * The decoded BGR frame is handed back to aio-grab, so normal BMP/JPG/PNG,
+ * stdout mode (-s), OSD capture and the existing C combiner still work.
+ * This is faster for OpenWebif than spawning ffmpeg again for OSD/overlay. */
+static void choose_video_backend(struct grab_options *opt, struct screenshot *shot)
+{
+	int src_w = 0, src_h = 0;
+	int auto_ffmpeg = grab_ffmpeg_backend_should_autouse(&src_w, &src_h);
+	shot->use_amlvideo2 = amlvideo2_usable();
+	shot->amlvideo2_vd1 = shot->use_amlvideo2 && amlvideo2_vd1_usable();
+	/* amlvideo2 covers the screen grabs; the raw path reads the remaining
+	 * upscaled video only grabs fine unless the frame is AFBC compressed */
+	if (auto_ffmpeg && shot->use_amlvideo2 && !grab_current_video_is_hevc() && src_w <= 1920 && src_h <= 1080)
+		auto_ffmpeg = 0;
+	if (!auto_ffmpeg)
+		return;
+
+	shot->use_ffmpeg = 1;
+	/* amlvideo2 returns the picture in display size, up to UHD; ffmpeg
+	 * stays as the fallback */
+	if (shot->use_amlvideo2 && (!opt->video_only || shot->amlvideo2_vd1))
+		return;
+	/* OpenWebif/grab callers keep the normal syntax. For UHD sources force the
+	 * capture plane down to HD so a plain "grab -v" does not generate a
+	 * huge 3840x2160 image. Explicit -r values above HD are clamped later by
+	 * the ffmpeg backend as well. */
+	if ((src_w > 1920 || src_h > 1080) && (!opt->width || opt->width > 1920))
+		opt->width = 1920;
+	if (!quiet)
+		fprintf(stderr, "Using ffmpeg backend for Dream HEVC/UHD/SD video capture ...\n");
+}
+
+static int allocate_buffers(struct screenshot *shot, int width)
+{
 	size_t mallocsize = 1920U * 1080U;
 
 	if (e2egl_capture_available() || stb_supports_uhd_grab_buffers())
@@ -2049,573 +1853,580 @@ int main(int argc, char **argv)
 		mallocsize = (size_t)fb_w * (size_t)fb_h;
 	grab_buffer_pixels = mallocsize;
 
-	video = (unsigned char *)malloc(mallocsize * 3U);
-	osd = (unsigned char *)malloc(mallocsize * 4U);
+	shot->video = (unsigned char *)malloc(mallocsize * 3U);
+	shot->osd = (unsigned char *)malloc(mallocsize * 4U);
 
 	if ((stb_type == VULCAN || stb_type == PALLAS) && width > 720)
 		mallocsize = (size_t)width * (size_t)(width * 0.8 + 1);
 
-	output = (unsigned char *)malloc(mallocsize * 4U);
+	shot->output = (unsigned char *)malloc(mallocsize * 4U);
 
-	if (!video || !osd || !output)
+	if (!shot->video || !shot->osd || !shot->output)
 	{
 		fprintf(stderr, "Out of memory while allocating capture buffers\n");
-		free(video);
-		free(osd);
-		free(output);
-
-		/* Close HiSi libs last - their destructors corrupt the heap */
-		if (hisi_lib_msp)    dlclose(hisi_lib_msp);
-		if (hisi_lib_common) dlclose(hisi_lib_common);
-
-		return 1;
+		return -1;
 	}
+	return 0;
+}
+
+static void grab_video(struct screenshot *shot, int width)
+{
+	unsigned char *video = shot->video;
+	int *xres = &shot->xres_v;
+	int *yres = &shot->yres_v;
+
+	if (!quiet)
+		fprintf(stderr, "Grabbing Video ...\n");
+	if (shot->amlvideo2_vd1 && getvideo_amlvideo2(video, xres, yres, AMLV2_PORT_VIU1_WB0_VD1) == 0)
+	{
+		if (!quiet)
+			fprintf(stderr, "Video grabbed via amlvideo2 (%dx%d)\n", *xres, *yres);
+		return;
+	}
+	if (shot->use_ffmpeg)
+	{
+		if (grab_ffmpeg_getvideo_frame(video, xres, yres, width, NULL) < 0)
+			fprintf(stderr, "ffmpeg backend failed; refusing unsafe raw HEVC/UHD/SD video grab\n");
+		return;
+	}
+
+	switch (stb_type)
+	{
+		case BRCM7366:
+		case BRCM7251:
+		case BRCM7252:
+		case BRCM7252S:
+		case BRCM7444:
+		case BRCM72604VU:
+		case BRCM7278:
+		case HISIL_ARM:
+			getvideo2(video, xres, yres);
+			break;
+		case GTXCOMBO:
+			getvideo_gtx(video, xres, yres);
+			break;
+		case DREAMVIDEO:
+			getvideo_dreamvideo(video, xres, yres);
+			break;
+		default:
+			if (hisi_uses_chip_backend())
+				getvideo_hisi(video, xres, yres);
+			else
+				getvideo(video, xres, yres);
+			break;
+	}
+}
+
+static int grab_osd_or_fail(struct screenshot *shot)
+{
+	getosd(shot->osd, &shot->xres_o, &shot->yres_o);
+	if (shot->xres_o > 0 && shot->yres_o > 0)
+		return 0;
+	return -1;
+}
+
+/* Get the OSD and the video. When one of them fails the picture has only the
+ * other one, opt tells which. */
+static int grab_layers(struct grab_options *opt, struct screenshot *shot)
+{
+	const int all = !opt->video_only && !opt->osd_only;
 
 	/*
 	 * 3798mv200/mv300: DISP snapshot already contains the hardware-composed
 	 * video+OSD image. In all/default mode use that image directly instead
 	 * of blending the framebuffer a second time.
 	 */
-	if (hisi_uses_composited_snapshot() && !video_only && !osd_only)
+	const int hisi_composited = all && hisi_uses_composited_snapshot();
+	if (hisi_composited && !quiet)
+		fprintf(stderr, "HiSi 3798: using composed DISP snapshot for all-mode, skipping second OSD blend\n");
+	hisi_grab_request_video_only = opt->video_only;
+	shot->composited = hisi_composited;
+
+	if (all && shot->use_amlvideo2 &&
+	    getvideo_amlvideo2(shot->video, &shot->xres_v, &shot->yres_v, AMLV2_PORT_VIU1_WB0_POST_BLEND) == 0)
 	{
-		hisi_composited_all = 1;
 		if (!quiet)
-			fprintf(stderr, "HiSi 3798: using composed DISP snapshot for all-mode, skipping second OSD blend\n");
+			fprintf(stderr, "Screen grabbed via amlvideo2 (%dx%d)\n", shot->xres_v, shot->yres_v);
+		shot->composited = 1;
+		return 0;
 	}
 
-	hisi_grab_request_video_only = video_only;
-
-	if (use_amlvideo2 && !video_only && !osd_only &&
-	    getvideo_amlvideo2(video, &xres_v, &yres_v, AMLV2_PORT_VIU1_WB0_POST_BLEND) == 0)
+	if (!opt->video_only && !hisi_composited && grab_osd_or_fail(shot) < 0)
 	{
-		aml_composited_all = 1;
-		if (!quiet)
-			fprintf(stderr, "Screen grabbed via amlvideo2 (%dx%d)\n", xres_v, yres_v);
-	}
-
-	// get osd
-	if (!video_only && !hisi_composited_all && !aml_composited_all)
-		getosd(osd,&xres_o,&yres_o);
-
-	if (!video_only && !hisi_composited_all && !aml_composited_all && (xres_o <= 0 || yres_o <= 0))
-	{
-		if (osd_only)
+		if (opt->osd_only)
 		{
 			fprintf(stderr, "OSD grab failed or returned empty frame; not writing a fake 0x0 image\n");
-			free(video);
-			free(osd);
-			free(output);
-			if (hisi_lib_msp)    dlclose(hisi_lib_msp);
-			if (hisi_lib_common) dlclose(hisi_lib_common);
-			return 1;
+			return -1;
 		}
 		fprintf(stderr, "OSD grab failed or returned empty frame; falling back to video-only screenshot\n");
-		video_only = 1;
+		opt->video_only = 1;
 	}
 
-	// get video
-	if (!osd_only && !aml_composited_all)
+	if (opt->osd_only)
+		return 0;
+
+	grab_video(shot, opt->width);
+	if (shot->xres_v > 0 && shot->yres_v > 0)
+		return 0;
+
+	if (opt->video_only)
 	{
-		if (!quiet)
-			fprintf(stderr, "Grabbing Video ...\n");
-		if (amlvideo2_vd1 && getvideo_amlvideo2(video, &xres_v, &yres_v, AMLV2_PORT_VIU1_WB0_VD1) == 0)
-		{
-			if (!quiet)
-				fprintf(stderr, "Video grabbed via amlvideo2 (%dx%d)\n", xres_v, yres_v);
-		}
-		else if (use_ffmpeg_video_backend)
-		{
-			if (grab_ffmpeg_getvideo_frame(video, &xres_v, &yres_v, width, NULL) < 0)
-				fprintf(stderr, "ffmpeg backend failed; refusing unsafe raw HEVC/UHD/SD video grab\n");
-		}
-		else if (stb_type == BRCM7366 || stb_type == BRCM7251 || stb_type == BRCM7252 || stb_type == BRCM7252S || stb_type == BRCM7444 || stb_type == BRCM72604VU || stb_type == BRCM7278 || stb_type == HISIL_ARM)
-		{
-			getvideo2(video, &xres_v,&yres_v);
-		}
-		else if (hisi_uses_chip_backend())
-		{
-			getvideo_hisi(video, &xres_v, &yres_v);
-		}
-		else
-		{
-			if (stb_type == GTXCOMBO)
-				getvideo_gtx(video, &xres_v, &yres_v);
-			else if (stb_type == DREAMVIDEO)
-				getvideo_dreamvideo(video, &xres_v, &yres_v);
-			else
-				getvideo(video,&xres_v,&yres_v);
-		}
+		fprintf(stderr, "Video grab failed or returned empty frame; not writing a fake 0x0 image\n");
+		return -1;
 	}
-
-	if (!osd_only && (xres_v <= 0 || yres_v <= 0))
+	fprintf(stderr, "Video grab failed or returned empty frame; falling back to OSD-only screenshot\n");
+	opt->osd_only = 1;
+	shot->composited = 0;
+	// the OSD was left to the snapshot that failed, get it now
+	if (hisi_composited && grab_osd_or_fail(shot) < 0)
 	{
-		if (video_only)
-		{
-			fprintf(stderr, "Video grab failed or returned empty frame; not writing a fake 0x0 image\n");
-			free(video);
-			free(osd);
-			free(output);
-			if (hisi_lib_msp)    dlclose(hisi_lib_msp);
-			if (hisi_lib_common) dlclose(hisi_lib_common);
-			return 1;
-		}
-		fprintf(stderr, "Video grab failed or returned empty frame; falling back to OSD-only screenshot\n");
-		osd_only = 1;
-		if (hisi_composited_all)
-		{
-			// the OSD was left to the snapshot that failed, get it now
-			hisi_composited_all = 0;
-			getosd(osd,&xres_o,&yres_o);
-			if (xres_o <= 0 || yres_o <= 0)
-			{
-				fprintf(stderr, "OSD grab failed or returned empty frame; not writing a fake 0x0 image\n");
-				free(video);
-				free(osd);
-				free(output);
-				if (hisi_lib_msp)    dlclose(hisi_lib_msp);
-				if (hisi_lib_common) dlclose(hisi_lib_common);
-				return 1;
-			}
-		}
+		fprintf(stderr, "OSD grab failed or returned empty frame; not writing a fake 0x0 image\n");
+		return -1;
 	}
+	return 0;
+}
 
-	if (osd_only)
-	{
-		xres = xres_o;
-		yres = yres_o;
-		memcpy(output, osd, (size_t)xres * (size_t)yres * 4);
-		output_bytes = 4;
-		dst_left   = 0;
-		dst_top    = 0;
-		dst_width  = xres;
-		dst_height = yres;
-		goto post_merge;
-	}
+struct video_window
+{
+	int left, top, width, height;
+};
 
-	if (hisi_composited_all || aml_composited_all)
-	{
-		// an empty picture went the OSD-only way above
-		xres = xres_v;
-		yres = yres_v;
-		memcpy(output, video, (size_t)xres * (size_t)yres * 3U);
-		output_bytes = 3;
-		dst_left   = 0;
-		dst_top    = 0;
-		dst_width  = xres;
-		dst_height = yres;
-		goto post_merge;
-	}
-
-	// get aspect ratio
+static void read_aspect_and_window(struct screenshot *shot, struct video_window *win)
+{
 	if (stb_type == VULCAN || stb_type == PALLAS)
 	{
-		fp = fopen("/proc/bus/bitstream","r");
+		FILE *fp = fopen("/proc/bus/bitstream", "r");
 		if (fp)
 		{
-			while (fgets(buf,sizeof(buf),fp))
-				sscanf(buf,"A_RATIO: %d",&aspect);
+			char buf[256];
+			while (fgets(buf, sizeof(buf), fp))
+				sscanf(buf, "A_RATIO: %d", &shot->aspect);
 			fclose(fp);
 		}
+		return;
+	}
+
+	readIntFromFile("/proc/stb/vmpeg/0/aspect", 16, &shot->aspect);
+	readIntFromFile("/proc/stb/vmpeg/0/dst_width", 16, &win->width);
+	readIntFromFile("/proc/stb/vmpeg/0/dst_height", 16, &win->height);
+	readIntFromFile("/proc/stb/vmpeg/0/dst_top", 16, &win->top);
+	readIntFromFile("/proc/stb/vmpeg/0/dst_left", 16, &win->left);
+	if (win->width == 720)
+		win->width = 0;
+	if (win->height == 576)
+		win->height = 0;
+}
+
+/* AML axis (MiniTV / PiG / PiP): if axis_pip (or axis) reports a valid
+ * rectangle, it is in display pixels. Returns 1 when it is used. */
+static int scale_aml_window(const struct screenshot *shot, struct video_window *win)
+{
+	char res[32];
+	int disp_w = 0, disp_h = 0;
+
+	if (stb_type != DMNEW || !aml_pick_axis(&win->left, &win->top, &win->width, &win->height))
+		return 0;
+
+	if (grab_read_text_file("/sys/class/video/device_resolution", res, sizeof(res)) == 0 &&
+	    sscanf(res, "%dx%d", &disp_w, &disp_h) == 2 && disp_w > 0 && disp_h > 0 &&
+	    (disp_w != shot->xres || disp_h != shot->yres))
+	{
+		win->left   = (int)((long long)win->left   * shot->xres / disp_w);
+		win->width  = (int)((long long)win->width  * shot->xres / disp_w);
+		win->top    = (int)((long long)win->top    * shot->yres / disp_h);
+		win->height = (int)((long long)win->height * shot->yres / disp_h);
+	}
+	clamp_rect(&win->left, &win->top, &win->width, &win->height, shot->xres, shot->yres);
+
+	const char *debug = getenv("GRAB_AXIS_DEBUG");
+	if (debug && *debug)
+		fprintf(stderr, "[AML axis] dst=%d,%d %dx%d shot=%dx%d\n",
+			win->left, win->top, win->width, win->height, shot->xres, shot->yres);
+	return 1;
+}
+
+/* The window of the driver is in 720x576, make it pixels of the picture. */
+static void scale_window(const struct screenshot *shot, struct video_window *win)
+{
+	if (scale_aml_window(shot, win))
+		return;
+	if (!win->top && !win->left && !win->width && !win->height)
+	{
+		win->width  = shot->xres;
+		win->height = shot->yres;
+		return;
+	}
+	if (win->width == 0)
+		win->width = 720;
+	if (win->height == 0)
+		win->height = 576;
+	win->top    = (int)((long long)win->top    * shot->yres / 576);
+	win->height = (int)((long long)win->height * shot->yres / 576);
+	win->left   = (int)((long long)win->left   * shot->xres / 720);
+	win->width  = (int)((long long)win->width  * shot->xres / 720);
+	/* a window that is partly off the screen */
+	clamp_rect(&win->left, &win->top, &win->width, &win->height, shot->xres, shot->yres);
+}
+
+/* Scale OSD and video to the same size and merge them into the output. */
+static void merge_layers(const struct grab_options *opt, struct screenshot *shot)
+{
+	struct video_window win = {0, 0, 0, 0};
+
+	read_aspect_and_window(shot, &win);
+
+	shot->xres = shot->xres_v;
+	shot->yres = shot->yres_v;
+	if (opt->video_only)
+	{
+		memcpy(shot->output, shot->video, (size_t)shot->xres * (size_t)shot->yres * 3U);
+		return;
+	}
+
+	if (shot->xres_v <= shot->xres_o || opt->use_osd_res || (opt->width != 0 && opt->width <= shot->xres_o))
+	{
+		// resize video to osd size, otherwise osd to video size
+		shot->xres = shot->xres_o;
+		shot->yres = shot->yres_o;
+	}
+	if (shot->xres_o == shot->xres_v && shot->yres_o == shot->yres_v &&
+	    !win.top && !win.left && !win.width && !win.height)
+	{
+		win.width  = shot->xres;
+		win.height = shot->yres;
 	}
 	else
-	{
-		fp = fopen("/proc/stb/vmpeg/0/aspect", "r");
-		if (fp)
-		{
-			while (fgets(buf,sizeof(buf), fp))
-				sscanf(buf,"%x",(unsigned int *)&aspect);
-			fclose(fp);
-		}
-		fp = fopen("/proc/stb/vmpeg/0/dst_width", "r");
-		if (fp)
-		{
-			while (fgets(buf,sizeof(buf), fp))
-				sscanf(buf,"%x",(unsigned int *)&dst_width);
-			fclose(fp);
-		}
-		fp = fopen("/proc/stb/vmpeg/0/dst_height", "r");
-		if (fp)
-		{
-			while (fgets(buf,sizeof(buf), fp))
-				sscanf(buf,"%x",(unsigned int *)&dst_height);
-			fclose(fp);
-		}
-		fp = fopen("/proc/stb/vmpeg/0/dst_top", "r");
-		if (fp)
-		{
-			while (fgets(buf,sizeof(buf), fp))
-				sscanf(buf,"%x",(unsigned int *)&dst_top);
-			fclose(fp);
-		}
-		fp = fopen("/proc/stb/vmpeg/0/dst_left", "r");
-		if (fp)
-		{
-			while (fgets(buf,sizeof(buf), fp))
-				sscanf(buf,"%x",(unsigned int *)&dst_left);
-			fclose(fp);
-		}
-		if (dst_width == 720) dst_width = 0;
-		if (dst_height == 576) dst_height = 0;
-	}
+		scale_window(shot, &win);
 
-	// resizing
- 	if (video_only)
-	{
-		xres=xres_v;
-		yres=yres_v;
-	}
-	else if (xres_o == xres_v && yres_o == yres_v && !dst_top && !dst_left && !dst_width && !dst_height)
-	{
-		xres=xres_v;
-		yres=yres_v;
-	}
-	else
-	{
-		if (xres_v > xres_o && !use_osd_res && (width == 0 || width > xres_o)) {
-			// resize osd to video size
-			xres = xres_v;
-			yres = yres_v;
-		} else {
-			// resize video to osd size
-			xres = xres_o;
-			yres = yres_o;
-		}
-
-		/* ============ AML axis mapping (MiniTV / PiG / PiP) =================
-		* RUN THIS AFTER xres/yres are known. If axis_pip (or axis) reports
-		* a valid rectangle, it is already in desktop pixels. Use it directly
-		* and prevent the legacy 720x576 remap from running.
-		* ==================================================================== */
-		if (stb_type == DMNEW) {
-			if (aml_pick_axis(&dst_left, &dst_top, &dst_width, &dst_height)) {
-				char res[32];
-				int disp_w = 0, disp_h = 0;
-
-				/* the axis is in display pixels */
-				if (grab_read_text_file("/sys/class/video/device_resolution", res, sizeof(res)) == 0 &&
-				    sscanf(res, "%dx%d", &disp_w, &disp_h) == 2 && disp_w > 0 && disp_h > 0 &&
-				    (disp_w != xres || disp_h != yres)) {
-					dst_left   = (int)((long long)dst_left   * xres / disp_w);
-					dst_width  = (int)((long long)dst_width  * xres / disp_w);
-					dst_top    = (int)((long long)dst_top    * yres / disp_h);
-					dst_height = (int)((long long)dst_height * yres / disp_h);
-				}
-				clamp_rect(&dst_left, &dst_top, &dst_width, &dst_height, xres, yres);
-				dst_is_osd_pixels = 1;
-				aml_axis_active   = 1;
-				if (axis_debug)
-					fprintf(stderr, "[AML axis] dst=%d,%d %dx%d shot=%dx%d\n", dst_left, dst_top, dst_width, dst_height, xres, yres);
-			}
-		}
-		if (dst_top || dst_left || dst_width || dst_height)
-		{
-			/* Legacy-Crop (Broadcom etc.) in 720x576 => OSD-Pixel */
-			if (!dst_is_osd_pixels) {
-				if (dst_width == 0)  dst_width  = 720;
-				if (dst_height == 0) dst_height = 576;
-				dst_top    = (int)((long long)dst_top    * yres / 576);
-				dst_height = (int)((long long)dst_height * yres / 576);
-				dst_left   = (int)((long long)dst_left   * xres / 720);
-				dst_width  = (int)((long long)dst_width  * xres / 720);
-				/* a window that is partly off the screen */
-				clamp_rect(&dst_left, &dst_top, &dst_width, &dst_height, xres, yres);
-			}
-		}
-		else
-		{
-			dst_left = 0;
-			dst_top  = 0;
-			dst_width  = xres;
-			dst_height = yres;
-		}
-
-		vbuf_w = dst_width;
-		vbuf_h = dst_height;
-
-		if (xres_o != xres || yres_o != yres)
-		{
-			if (!quiet)
-				fprintf(stderr, "Resizing OSD to %d x %d ...\n", xres, yres);
-
-			resize(osd, output, xres_o, yres_o, xres, yres, 4);
-			memcpy(osd, output, xres * yres * 4);
-		}
-
-		if (xres_v != vbuf_w || yres_v != vbuf_h)
-		{
-			if (!quiet)
-				fprintf(stderr, "Resizing Video to %d x %d ...\n", vbuf_w, vbuf_h);
-			resize(video, output, xres_v, yres_v, vbuf_w, vbuf_h, 3);
-			memcpy(video, output, vbuf_w * vbuf_h * 3);
-			xres_v = vbuf_w;
-			yres_v = vbuf_h;
-		}
-	}
-
-	// merge video and osd if necessary
-	if (video_only)
-	{
-		memcpy(output,video,xres*yres*3);
-	}
-	else
+	if (shot->xres_o != shot->xres || shot->yres_o != shot->yres)
 	{
 		if (!quiet)
-			fprintf(stderr, "Merge Video with Framebuffer ...\n");
-
-		if (aml_axis_active && axis_debug) {
-			fprintf(stderr, "[combine] dst=%d,%d %dx%d  vbuf=%dx%d  out=%dx%d\n", dst_left, dst_top, dst_width, dst_height, vbuf_w, vbuf_h, xres, yres);
-		}
-
-		combine(output, video, osd, dst_left, dst_top, vbuf_w ? vbuf_w : xres, vbuf_h ? vbuf_h : yres, xres, yres);
+			fprintf(stderr, "Resizing OSD to %d x %d ...\n", shot->xres, shot->yres);
+		resize(shot->osd, shot->output, shot->xres_o, shot->yres_o, shot->xres, shot->yres, 4);
+		memcpy(shot->osd, shot->output, (size_t)shot->xres * (size_t)shot->yres * 4U);
 	}
-
-post_merge:
-
-
-	// resize to specific width ?
-	if (width && width != xres)
+	if (shot->xres_v != win.width || shot->yres_v != win.height)
 	{
 		if (!quiet)
-			fprintf(stderr, "Resizing Screenshot to %d x %d ...\n",width,yres*width/xres);
-		int height = yres*width/xres;
-		if (height < 1)
-			height = 1;
-
-		// a 4:3 or 5:4 picture gets higher than the buffers, -l adds bars
-		size_t rows = width * 0.8 + 1;
-		if (rows < (size_t)height)
-			rows = height;
-		size_t size = (size_t)width * rows * 4U;
-		if (size < (size_t)xres * (size_t)yres * 4U)
-			size = (size_t)xres * (size_t)yres * 4U;
-		unsigned char *new_output = (unsigned char *)realloc(output, size);
-		if (new_output)
-			output = new_output;
-		unsigned char *new_osd = (unsigned char *)realloc(osd, size);
-		if (new_osd)
-			osd = new_osd;
-		if (!new_output || !new_osd)
-		{
-			fprintf(stderr, "Out of memory while resizing\n");
-			free(video);
-			free(osd);
-			free(output);
-			return 1;
-		}
-
-		resize(output,osd,xres,yres,width,height,output_bytes);
-		yres=height;
-		xres=width;
-		memcpy(output,osd,xres*yres*output_bytes);
+			fprintf(stderr, "Resizing Video to %d x %d ...\n", win.width, win.height);
+		resize(shot->video, shot->output, shot->xres_v, shot->yres_v, win.width, win.height, 3);
+		memcpy(shot->video, shot->output, (size_t)win.width * (size_t)win.height * 3U);
 	}
 
-	// correct aspect ratio
-	if (!no_aspect && aspect == 3 && ((float)xres/(float)yres)<1.5)
-	{
-		if (!quiet)
-			fprintf(stderr, "Correct aspect ratio to 16:9 ...\n");
-		resize(output,osd,xres,yres,xres,yres/1.42,output_bytes);
-		yres/=1.42;
-		memcpy(output,osd,xres*yres*output_bytes);
-	}
-
-	// use letterbox ?
-	if (use_letterbox && xres*0.8 != yres && xres*0.8 <= 1080)
-	{
-		int yres_neu;
-		yres_neu=xres*0.8;
-		if (!quiet)
-			fprintf(stderr, "Create letterbox %d x %d ...\n",xres,yres_neu);
-		if (yres_neu > yres)
-		{
-			int ofs;
-			ofs=(yres_neu-yres)>>1;
-			memmove(output+ofs*xres*output_bytes,output,xres*yres*output_bytes);
-			memset(output,0,ofs*xres*output_bytes);
-			memset(output+(ofs+yres)*xres*output_bytes,0,(yres_neu-yres-ofs)*xres*output_bytes);
-		}
-		yres=yres_neu;
-	}
-
-	// saving picture
 	if (!quiet)
-			fprintf(stderr, "Saving %d bit %s ...\n",(use_jpg?3*8:output_bytes*8), filename ? filename : "<stdout>");
-	FILE *fd2;
-	if (filename)
+		fprintf(stderr, "Merge Video with Framebuffer ...\n");
+	combine(shot->output, shot->video, shot->osd, win.left, win.top, win.width, win.height, shot->xres, shot->yres);
+}
+
+/* Fill the output with the OSD, the video or both. */
+static void compose_output(const struct grab_options *opt, struct screenshot *shot)
+{
+	if (opt->osd_only)
 	{
-		fd2 = fopen(filename, "wb");
-		if (!fd2)
-		{
-			fprintf(stderr, "Failed to open '%s' for output\n", filename);
-			free(video);
-			free(osd);
-			free(output);
-			return 1;
-		}
+		shot->xres = shot->xres_o;
+		shot->yres = shot->yres_o;
+		shot->output_bytes = 4;
+		memcpy(shot->output, shot->osd, (size_t)shot->xres * (size_t)shot->yres * 4U);
+	}
+	else if (shot->composited)
+	{
+		shot->xres = shot->xres_v;
+		shot->yres = shot->yres_v;
+		memcpy(shot->output, shot->video, (size_t)shot->xres * (size_t)shot->yres * 3U);
 	}
 	else
-		fd2 = stdout;
+		merge_layers(opt, shot);
+}
 
-	if (!use_png && !use_jpg)
+/* Scale the output, the OSD buffer holds the picture in between. */
+static void resize_output(struct screenshot *shot, int width, int height)
+{
+	if (height < 1)
+		height = 1;
+	resize(shot->output, shot->osd, shot->xres, shot->yres, width, height, shot->output_bytes);
+	shot->xres = width;
+	shot->yres = height;
+	memcpy(shot->output, shot->osd, (size_t)width * (size_t)height * (size_t)shot->output_bytes);
+}
+
+static int resize_to_width(struct screenshot *shot, int width)
+{
+	const int height = shot->yres * width / shot->xres;
+	if (!quiet)
+		fprintf(stderr, "Resizing Screenshot to %d x %d ...\n", width, height);
+
+	// a 4:3 or 5:4 picture gets higher than the buffers, -l adds bars
+	size_t rows = width * 0.8 + 1;
+	if (rows < (size_t)height)
+		rows = height;
+	size_t size = (size_t)width * rows * 4U;
+	if (size < (size_t)shot->xres * (size_t)shot->yres * 4U)
+		size = (size_t)shot->xres * (size_t)shot->yres * 4U;
+	unsigned char *new_output = (unsigned char *)realloc(shot->output, size);
+	if (new_output)
+		shot->output = new_output;
+	unsigned char *new_osd = (unsigned char *)realloc(shot->osd, size);
+	if (new_osd)
+		shot->osd = new_osd;
+	if (!new_output || !new_osd)
 	{
-		// write bmp
-		unsigned char hdr[14 + 40];
-		int i = 0;
-		// every bmp row is padded to a multiple of 4 bytes
-		static const unsigned char padding[3] = {0, 0, 0};
-		const int row_bytes = xres * output_bytes;
-		const int row_padding = (4 - (row_bytes & 3)) & 3;
+		fprintf(stderr, "Out of memory while resizing\n");
+		return -1;
+	}
+
+	resize_output(shot, width, height);
+	return 0;
+}
+
+static void add_letterbox(struct screenshot *shot)
+{
+	const int height = shot->xres * 0.8;
+	const size_t row_bytes = (size_t)shot->xres * (size_t)shot->output_bytes;
+
+	if (!quiet)
+		fprintf(stderr, "Create letterbox %d x %d ...\n", shot->xres, height);
+	if (height > shot->yres)
+	{
+		const int above = (height - shot->yres) >> 1;
+		const int below = height - shot->yres - above;
+		memmove(shot->output + above * row_bytes, shot->output, shot->yres * row_bytes);
+		memset(shot->output, 0, above * row_bytes);
+		memset(shot->output + (above + shot->yres) * row_bytes, 0, below * row_bytes);
+	}
+	shot->yres = height;
+}
+
+// writing the picture
+
+static void write_bmp(FILE *file, const struct screenshot *shot)
+{
+	unsigned char hdr[14 + 40];
+	int i = 0;
+	// every bmp row is padded to a multiple of 4 bytes
+	static const unsigned char padding[3] = {0, 0, 0};
+	const int row_bytes = shot->xres * shot->output_bytes;
+	const int row_padding = (4 - (row_bytes & 3)) & 3;
 #define PUT32(x) do { hdr[i++] = ((x)&0xFF); hdr[i++] = (((x)>>8)&0xFF); hdr[i++] = (((x)>>16)&0xFF); hdr[i++] = (((x)>>24)&0xFF); } while (0)
 #define PUT16(x) do { hdr[i++] = ((x)&0xFF); hdr[i++] = (((x)>>8)&0xFF); } while (0)
 #define PUT8(x) do { hdr[i++] = ((x)&0xFF); } while (0)
-		PUT8('B'); PUT8('M');
-		PUT32((row_bytes + row_padding) * yres + 14 + 40);
-		PUT16(0); PUT16(0); PUT32(14 + 40);
-		PUT32(40); PUT32(xres); PUT32(yres);
-		PUT16(1);
-		PUT16(output_bytes*8); // bits
-		PUT32(0); PUT32(0); PUT32(0); PUT32(0); PUT32(0); PUT32(0);
+	PUT8('B'); PUT8('M');
+	PUT32((row_bytes + row_padding) * shot->yres + 14 + 40);
+	PUT16(0); PUT16(0); PUT32(14 + 40);
+	PUT32(40); PUT32(shot->xres); PUT32(shot->yres);
+	PUT16(1);
+	PUT16(shot->output_bytes*8); // bits
+	PUT32(0); PUT32(0); PUT32(0); PUT32(0); PUT32(0); PUT32(0);
 #undef PUT32
 #undef PUT16
 #undef PUT8
-		fwrite(hdr, 1, i, fd2);
+	fwrite(hdr, 1, i, file);
 
-		int y;
-		for (y=yres-1; y>=0 ; y-=1)
-		{
-			fwrite(output+(y*row_bytes),row_bytes,1,fd2);
-			if (row_padding)
-				fwrite(padding,row_padding,1,fd2);
-		}
-	}
-	else if (use_png)
+	for (int y = shot->yres - 1; y >= 0; y--)
 	{
-		// write png
-		png_bytep *row_pointers;
-		png_structp png_ptr;
-		png_infop info_ptr;
+		fwrite(shot->output + (size_t)y * row_bytes, row_bytes, 1, file);
+		if (row_padding)
+			fwrite(padding, row_padding, 1, file);
+	}
+}
 
-		png_ptr = png_create_write_struct(PNG_LIBPNG_VER_STRING, (png_voidp)NULL, (png_error_ptr)NULL, (png_error_ptr)NULL);
-		info_ptr = png_create_info_struct(png_ptr);
-		if (!png_ptr || !info_ptr || setjmp(png_jmpbuf(png_ptr)))
-		{
-			fprintf(stderr, "Failed to write the png picture\n");
-			return 1;
-		}
-		png_init_io(png_ptr, fd2);
+static int write_png(FILE *file, const struct screenshot *shot, int level)
+{
+	png_bytep *row_pointers = (png_bytep *)malloc(sizeof(png_bytep) * shot->yres);
+	png_structp png_ptr = png_create_write_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
+	png_infop info_ptr = png_create_info_struct(png_ptr);
 
-		row_pointers=(png_bytep*)malloc(sizeof(png_bytep)*yres);
-
-		int y;
-		for (y=0; y<yres; y++)
-			row_pointers[y]=output+(y*xres*output_bytes);
-
-		if (png_level >= 0)
-		{
-			png_set_compression_level(png_ptr, png_level);
-			// trying all filters for each row costs more time than a low level saves
-			if (png_level < 3)
-				png_set_filter(png_ptr, PNG_FILTER_TYPE_BASE, PNG_FILTER_NONE);
-		}
-
-		png_set_bgr(png_ptr);
-		png_set_IHDR(png_ptr, info_ptr, xres, yres, 8, ((output_bytes<4)?PNG_COLOR_TYPE_RGB:PNG_COLOR_TYPE_RGBA) , PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_BASE, PNG_FILTER_TYPE_BASE);
-		png_write_info(png_ptr, info_ptr);
-		png_write_image(png_ptr, row_pointers);
-		png_write_end(png_ptr, info_ptr);
+	if (!row_pointers || !png_ptr || !info_ptr || setjmp(png_jmpbuf(png_ptr)))
+	{
+		fprintf(stderr, "Failed to write the png picture\n");
 		png_destroy_write_struct(&png_ptr, &info_ptr);
-
 		free(row_pointers);
+		return -1;
 	}
-	else
+	png_init_io(png_ptr, file);
+
+	for (int y = 0; y < shot->yres; y++)
+		row_pointers[y] = shot->output + (size_t)y * shot->xres * shot->output_bytes;
+
+	if (level >= 0)
 	{
-		const int row_stride = xres * output_bytes;
-		// write jpg
-		if (output_bytes == 3) // swap bgr<->rgb
-		{
-			int y;
-			
-			#pragma omp parallel for shared(output)
-			for (y=0; y<yres; y++)
-			{
-				int xres1=y*xres*3;
-				int xres2=xres1+2;
-				int x;
-				for (x=0; x<xres; x++)
-				{
-					int x2=x*3;
-					SWAP(output[x2+xres1],output[x2+xres2]);
-				}
-			}
-		}
-		else // swap bgr<->rgb and eliminate alpha channel jpgs are always saved with 24bit without alpha channel
-		{
-			int y;
-			#pragma omp parallel for shared(output)
-			for (y=0; y<yres; y++)
-			{
-				unsigned char *scanline = output + (y * row_stride);
-				int x;
-				for (x=0; x<xres; x++)
-				{
-					const int xs = x * 4;
-					const int xd = x * 3;
-					// source and destination overlap in the first two pixels
-					const unsigned char blue = scanline[xs + 0];
-					const unsigned char green = scanline[xs + 1];
-					scanline[xd + 0] = scanline[xs + 2];
-					scanline[xd + 1] = green;
-					scanline[xd + 2] = blue;
-				}
-			}
-		}
-
-		struct jpeg_compress_struct cinfo;
-		struct jpeg_error_mgr jerr;
-		JSAMPROW row_pointer[1];
-		cinfo.err = jpeg_std_error(&jerr);
-
-		jpeg_create_compress(&cinfo);
-		jpeg_stdio_dest(&cinfo, fd2);
-		cinfo.image_width = xres;
-		cinfo.image_height = yres;
-		cinfo.input_components = 3;
-		cinfo.in_color_space = JCS_RGB;
-		cinfo.dct_method = JDCT_IFAST;
-		jpeg_set_defaults(&cinfo);
-		jpeg_set_quality(&cinfo,jpg_quality, TRUE);
-		jpeg_start_compress(&cinfo, TRUE);
-		while (cinfo.next_scanline < cinfo.image_height)
-		{
-			row_pointer[0] = & output[cinfo.next_scanline * row_stride];
-			(void) jpeg_write_scanlines(&cinfo, row_pointer, 1);
-		}
-		jpeg_finish_compress(&cinfo);
-		jpeg_destroy_compress(&cinfo);
+		png_set_compression_level(png_ptr, level);
+		// trying all filters for each row costs more time than a low level saves
+		if (level < 3)
+			png_set_filter(png_ptr, PNG_FILTER_TYPE_BASE, PNG_FILTER_NONE);
 	}
+
+	png_set_bgr(png_ptr);
+	png_set_IHDR(png_ptr, info_ptr, shot->xres, shot->yres, 8, shot->output_bytes < 4 ? PNG_COLOR_TYPE_RGB : PNG_COLOR_TYPE_RGBA,
+		PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_BASE, PNG_FILTER_TYPE_BASE);
+	png_write_info(png_ptr, info_ptr);
+	png_write_image(png_ptr, row_pointers);
+	png_write_end(png_ptr, info_ptr);
+	png_destroy_write_struct(&png_ptr, &info_ptr);
+	free(row_pointers);
+	return 0;
+}
+
+/* swap bgr<->rgb and drop the alpha channel, a jpg always has 24 bit */
+static void output_to_rgb24(struct screenshot *shot)
+{
+	const int bytes = shot->output_bytes;
+	const size_t row_stride = (size_t)shot->xres * (size_t)bytes;
+
+	#pragma omp parallel for
+	for (int y = 0; y < shot->yres; y++)
+	{
+		unsigned char *row = shot->output + y * row_stride;
+		for (int x = 0; x < shot->xres; x++)
+		{
+			// source and destination overlap
+			const unsigned char blue = row[x * bytes + 0];
+			const unsigned char green = row[x * bytes + 1];
+			row[x * 3 + 0] = row[x * bytes + 2];
+			row[x * 3 + 1] = green;
+			row[x * 3 + 2] = blue;
+		}
+	}
+}
+
+static void write_jpg(FILE *file, struct screenshot *shot, int quality)
+{
+	const size_t row_stride = (size_t)shot->xres * (size_t)shot->output_bytes;
+	struct jpeg_compress_struct cinfo;
+	struct jpeg_error_mgr jerr;
+	JSAMPROW row_pointer[1];
+
+	output_to_rgb24(shot);
+
+	cinfo.err = jpeg_std_error(&jerr);
+	jpeg_create_compress(&cinfo);
+	jpeg_stdio_dest(&cinfo, file);
+	cinfo.image_width = shot->xres;
+	cinfo.image_height = shot->yres;
+	cinfo.input_components = 3;
+	cinfo.in_color_space = JCS_RGB;
+	cinfo.dct_method = JDCT_IFAST;
+	jpeg_set_defaults(&cinfo);
+	jpeg_set_quality(&cinfo, quality, TRUE);
+	jpeg_start_compress(&cinfo, TRUE);
+	while (cinfo.next_scanline < cinfo.image_height)
+	{
+		row_pointer[0] = &shot->output[cinfo.next_scanline * row_stride];
+		(void) jpeg_write_scanlines(&cinfo, row_pointer, 1);
+	}
+	jpeg_finish_compress(&cinfo);
+	jpeg_destroy_compress(&cinfo);
+}
+
+static int save_picture(const struct grab_options *opt, struct screenshot *shot)
+{
+	const char *name = opt->filename ? opt->filename : "<stdout>";
+	FILE *file = opt->filename ? fopen(opt->filename, "wb") : stdout;
+	int failed = 0;
+
+	if (!quiet)
+		fprintf(stderr, "Saving %d bit %s ...\n", opt->format == FORMAT_JPG ? 24 : shot->output_bytes * 8, name);
+	if (!file)
+	{
+		fprintf(stderr, "Failed to open '%s' for output\n", name);
+		return -1;
+	}
+
+	if (opt->format == FORMAT_PNG)
+		failed = write_png(file, shot, opt->png_level) < 0;
+	else if (opt->format == FORMAT_JPG)
+		write_jpg(file, shot, opt->jpg_quality);
+	else
+		write_bmp(file, shot);
 
 	// a full drive often shows up only when the buffers are written
-	int write_failed = ferror(fd2);
-	if (filename ? fclose(fd2) : fflush(fd2))
-		write_failed = 1;
-	if (write_failed)
+	if (ferror(file))
+		failed = 1;
+	if ((file == stdout ? fflush(file) : fclose(file)) != 0)
+		failed = 1;
+	if (failed)
 	{
-		fprintf(stderr, "Failed to write '%s'\n", filename ? filename : "<stdout>");
-		return 1;
+		fprintf(stderr, "Failed to write '%s'\n", name);
+		return -1;
+	}
+	return 0;
+}
+
+static int take_screenshot(struct grab_options *opt, struct screenshot *shot)
+{
+	if (!opt->osd_only)
+		choose_video_backend(opt, shot);
+	if (allocate_buffers(shot, opt->width) < 0 || grab_layers(opt, shot) < 0)
+		return -1;
+	compose_output(opt, shot);
+
+	if (opt->width && opt->width != shot->xres && resize_to_width(shot, opt->width) < 0)
+		return -1;
+
+	if (!opt->no_aspect && shot->aspect == 3 && ((float)shot->xres / (float)shot->yres) < 1.5)
+	{
+		if (!quiet)
+			fprintf(stderr, "Correct aspect ratio to 16:9 ...\n");
+		resize_output(shot, shot->xres, shot->yres / 1.42);
 	}
 
+	if (opt->use_letterbox && shot->xres * 0.8 != shot->yres && shot->xres * 0.8 <= 1080)
+		add_letterbox(shot);
+
+	return save_picture(opt, shot);
+}
+
+// main program
+
+int main(int argc, char **argv)
+{
+	struct grab_options opt = {
+		.format = FORMAT_BMP,
+		.jpg_quality = 50,
+		.png_level = -1,
+		.filename = "/tmp/screenshot.bmp",
+	};
+	struct screenshot shot = { .output_bytes = 3, .aspect = 1 };
+
+	// we use fast resize as standard now
+	resize = &fast_resize;
+
+	FILE *fp = fopen("/proc/fb", "r");
+	if (!fp)
+	{
+		fprintf(stderr, "No framebuffer, unknown STB .. quit.\n");
+		return 1;
+	}
+	fclose(fp);
+
+	stb_type = detect_stb();
+	if (stb_type == UNKNOWN && dreamvideo_grab_available())
+		stb_type = DREAMVIDEO;
+	if (stb_type == UNKNOWN)
+	{
+		fprintf(stderr, "unknown stb type we can only capture osd\n");
+		opt.osd_only = 1;
+	}
+	set_decoder_registers();
+
+	if (parse_options(argc, argv, &opt) < 0)
+		return 1;
+
+	const int failed = take_screenshot(&opt, &shot) < 0;
+
 	// That's all folks
-	if (!quiet)
+	if (!failed && !quiet)
 		fprintf(stderr, "... Done !\n");
 
 	// clean up
-	free(video);
-	free(osd);
-	free(output);
-    /* Close HiSi libs last - their destructors corrupt the heap */
-    if (hisi_lib_msp)    dlclose(hisi_lib_msp);
-    if (hisi_lib_common) dlclose(hisi_lib_common);
-	return 0;
+	free(shot.video);
+	free(shot.osd);
+	free(shot.output);
+	/* Close HiSi libs last - their destructors corrupt the heap */
+	if (hisi_lib_msp)
+		dlclose(hisi_lib_msp);
+	if (hisi_lib_common)
+		dlclose(hisi_lib_common);
+	return failed;
 }
 
 
@@ -3166,9 +2977,9 @@ static void getvideo_hisi_snapshot(unsigned char *video, int *xres, int *yres)
 			u -= 128;
 			v -= 128;
 
-			int r = CLAMP((298 * y + 409 * v + 128) >> 8);
-			int g = CLAMP((298 * y - 100 * u - 208 * v + 128) >> 8);
-			int b = CLAMP((298 * y + 516 * u + 128) >> 8);
+			int r = clamp255((298 * y + 409 * v + 128) >> 8);
+			int g = clamp255((298 * y - 100 * u - 208 * v + 128) >> 8);
+			int b = clamp255((298 * y + 516 * u + 128) >> 8);
 
 			int off = (i * w + j) * 3;
 			video[off + 0] = (unsigned char)b;
@@ -3325,9 +3136,9 @@ static void hisi_410_i420_to_bgr(const unsigned char *yuv, unsigned char *bgr, i
 			u -= 128;
 			v -= 128;
 
-			int r = CLAMP((298 * y + 409 * v + 128) >> 8);
-			int g = CLAMP((298 * y - 100 * u - 208 * v + 128) >> 8);
-			int b = CLAMP((298 * y + 516 * u + 128) >> 8);
+			int r = clamp255((298 * y + 409 * v + 128) >> 8);
+			int g = clamp255((298 * y - 100 * u - 208 * v + 128) >> 8);
+			int b = clamp255((298 * y + 516 * u + 128) >> 8);
 
 			size_t off = ((size_t)yy * (size_t)w + (size_t)xx) * 3U;
 			bgr[off + 0] = (unsigned char)b;
@@ -4040,9 +3851,9 @@ static void getvideo_dreamvideo(unsigned char *video, int *xres, int *yres)
 				Y = lp[sx];
 			Y = yuv2rgbtable_y[Y];
 			/* grab keeps BGR, as the other backends */
-			out[0] = CLAMP((Y + yuv2rgbtable_ru[U]) >> 16);
-			out[1] = CLAMP((Y - yuv2rgbtable_gv[V] - yuv2rgbtable_gu[U]) >> 16);
-			out[2] = CLAMP((Y + yuv2rgbtable_bv[V]) >> 16);
+			out[0] = clamp255((Y + yuv2rgbtable_ru[U]) >> 16);
+			out[1] = clamp255((Y - yuv2rgbtable_gv[V] - yuv2rgbtable_gu[U]) >> 16);
+			out[2] = clamp255((Y + yuv2rgbtable_bv[V]) >> 16);
 			out += 3;
 		}
 	}
@@ -4074,8 +3885,6 @@ void getvideo(unsigned char *video, int *xres, int *yres)
 	int res = 0;
 	int stride = 0;
 	const size_t max_video_pixels = stb_supports_uhd_grab_buffers() ? 3840U * 2160U : 1920U * 1080U;
-	FILE *fp;
-	char buf[256];
 
 	if ((mem_fd = open("/dev/mem", O_RDWR|O_SYNC) ) < 0)
 	{
@@ -4124,13 +3933,7 @@ void getvideo(unsigned char *video, int *xres, int *yres)
 
 		munmap((void*)data, 100);
 
-		fp=fopen("/proc/stb/vmpeg/0/yres","r");
-		if (fp)
-		{
-			while (fgets(buf,sizeof(buf),fp))
-				sscanf(buf,"%x",(unsigned int *)&res);
-			fclose(fp);
-		}
+		readIntFromFile("/proc/stb/vmpeg/0/yres", 16, &res);
 
 		if (!adr || !adr2)
 		{
@@ -4508,16 +4311,14 @@ void getvideo(unsigned char *video, int *xres, int *yres)
 		for (t = 0; t < count; ++t)
 		{
 			unsigned char* p = luma + (4 * t);
-			SWAP(p[0], p[3]);
-			SWAP(p[1], p[2]);
+			reverse4(p);
 		}
 		count = (stride*ofs2) >> 2;
 		#pragma omp parallel for
 		for (t = 0; t < count; ++t)
 		{
 			unsigned char* p = chroma + (4 * t);
-			SWAP(p[0], p[3]);
-			SWAP(p[1], p[2]);
+			reverse4(p);
 		}
 planes_ready:
 		// the picture has no more lines than the planes that were read
@@ -4639,25 +4440,9 @@ dmerr:
 		*xres=0;
 		*yres=0;
 
-		fp = fopen("/proc/stb/vmpeg/0/xres","r");
-		if (fp)
-		{
-			while (fgets(buf,sizeof(buf),fp))
-			{
-				sscanf(buf,"%x",(unsigned int *)&stride);
-			}
-			fclose(fp);
-		}
+		readIntFromFile("/proc/stb/vmpeg/0/xres", 16, &stride);
 
-		fp = fopen("/proc/stb/vmpeg/0/yres","r");
-		if (fp)
-		{
-			while (fgets(buf,sizeof(buf),fp))
-			{
-				sscanf(buf,"%x",(unsigned int *)&res);
-			}
-			fclose(fp);
-		}
+		readIntFromFile("/proc/stb/vmpeg/0/yres", 16, &res);
 
 		if (stride <= 0 || res <= 0 || !grab_fits_buffers(stride, res))
 			return;
@@ -4807,24 +4592,8 @@ dmerr:
 		*xres=0;
 		*yres=0;
 
-		fp = fopen("/proc/stb/vmpeg/0/xres","r");
-		if (fp)
-		{
-			while (fgets(buf,sizeof(buf),fp))
-			{
-				sscanf(buf,"%x",(unsigned int *)&stride);
-			}
-			fclose(fp);
-		}
-		fp = fopen("/proc/stb/vmpeg/0/yres","r");
-		if (fp)
-		{
-			while (fgets(buf,sizeof(buf),fp))
-			{
-				sscanf(buf,"%x",(unsigned int *)&res);
-			}
-			fclose(fp);
-		}
+		readIntFromFile("/proc/stb/vmpeg/0/xres", 16, &stride);
+		readIntFromFile("/proc/stb/vmpeg/0/yres", 16, &res);
 
 		//if stride and res are zero return (please note that stillpictures will not be captured)
 		if((stride == 0)&&(res == 0)) return;
@@ -4840,7 +4609,8 @@ dmerr:
 		bpa_data.phys_addr = 0x00000000;
 		bpa_data.mem_size = 0;
 
-		fp = fopen("/proc/bpa2","r");
+		char buf[256];
+		FILE *fp = fopen("/proc/bpa2","r");
 		if (fp)
 		{
 			unsigned char found_part = 0;
@@ -5051,24 +4821,8 @@ dmerr:
 	else if (stb_type == XILLEON)
 	{
 		// grab xilleon pic from decoder memory
-		fp = fopen("/proc/stb/vmpeg/0/xres","r");
-		if (fp)
-		{
-			while (fgets(buf,sizeof(buf),fp))
-			{
-				sscanf(buf,"%x",(unsigned int *)&stride);
-			}
-			fclose(fp);
-		}
-		fp = fopen("/proc/stb/vmpeg/0/yres","r");
-		if (fp)
-		{
-			while (fgets(buf,sizeof(buf),fp))
-			{
-				sscanf(buf,"%x",(unsigned int *)&res);
-			}
-			fclose(fp);
-		}
+		readIntFromFile("/proc/stb/vmpeg/0/xres", 16, &stride);
+		readIntFromFile("/proc/stb/vmpeg/0/yres", 16, &res);
 
 		if((memory = (unsigned char*)mmap(0, 1920*1152*6, PROT_READ, MAP_SHARED, mem_fd, 0x6000000)) == MAP_FAILED)
 		{
@@ -5287,35 +5041,39 @@ dmerr:
 			int BV=yuv2rgbtable_bv[V];
 
 			if (stb_type == XILLEON) //on xilleon we use bgr instead of rgb so simply swap the coeffs
-				SWAP(RU,BV);
+			{
+				const int tmp = RU;
+				RU = BV;
+				BV = tmp;
+			}
 
 			// now we do 4 pixels on each iteration this is more code but much faster
 			int Y=yuv2rgbtable_y[luma[pos]];
 
-			video[out1]=CLAMP((Y + RU)>>16);
-			video[out1+1]=CLAMP((Y - GV - GU)>>16);
-			video[out1+2]=CLAMP((Y + BV)>>16);
+			video[out1]=clamp255((Y + RU)>>16);
+			video[out1+1]=clamp255((Y - GV - GU)>>16);
+			video[out1+2]=clamp255((Y + BV)>>16);
 
 			Y=yuv2rgbtable_y[luma[stride+pos]];
 
-			video[out1+rgbstride]=CLAMP((Y + RU)>>16);
-			video[out1+1+rgbstride]=CLAMP((Y - GV - GU)>>16);
-			video[out1+2+rgbstride]=CLAMP((Y + BV)>>16);
+			video[out1+rgbstride]=clamp255((Y + RU)>>16);
+			video[out1+1+rgbstride]=clamp255((Y - GV - GU)>>16);
+			video[out1+2+rgbstride]=clamp255((Y + BV)>>16);
 
 			pos++;
 			out1+=3;
 
 			Y=yuv2rgbtable_y[luma[pos]];
 
-			video[out1]=CLAMP((Y + RU)>>16);
-			video[out1+1]=CLAMP((Y - GV - GU)>>16);
-			video[out1+2]=CLAMP((Y + BV)>>16);
+			video[out1]=clamp255((Y + RU)>>16);
+			video[out1+1]=clamp255((Y - GV - GU)>>16);
+			video[out1+2]=clamp255((Y + BV)>>16);
 
 			Y=yuv2rgbtable_y[luma[stride+pos]];
 
-			video[out1+rgbstride]=CLAMP((Y + RU)>>16);
-			video[out1+1+rgbstride]=CLAMP((Y - GV - GU)>>16);
-			video[out1+2+rgbstride]=CLAMP((Y + BV)>>16);
+			video[out1+rgbstride]=clamp255((Y + RU)>>16);
+			video[out1+1+rgbstride]=clamp255((Y - GV - GU)>>16);
+			video[out1+2+rgbstride]=clamp255((Y + BV)>>16);
 
 			out1+=3;
 			pos++;
@@ -5643,9 +5401,9 @@ void getosd(unsigned char *osd, int *xres, int *yres)
 
 				yuv = memory[pos1] << 8 | memory[pos1+1];
 
-				rd[pos2]=CLAMP((76310*(YFB(yuv)-16) + 104635*(CRFB(yuv)-128))>>16);
-				gn[pos2]=CLAMP((76310*(YFB(yuv)-16) - 53294*(CRFB(yuv)-128) - 25690*(CBFB(yuv)-128))>>16);
-				bl[pos2]=CLAMP((76310*(YFB(yuv)-16) + 132278*(CBFB(yuv)-128))>>16);
+				rd[pos2]=clamp255((76310*(YFB(yuv)-16) + 104635*(CRFB(yuv)-128))>>16);
+				gn[pos2]=clamp255((76310*(YFB(yuv)-16) - 53294*(CRFB(yuv)-128) - 25690*(CBFB(yuv)-128))>>16);
+				bl[pos2]=clamp255((76310*(YFB(yuv)-16) + 132278*(CBFB(yuv)-128))>>16);
 
 				if (yuv == 0) // transparency is a bit tricky, there is a 2 bit blending value BFFB(yuv), but not really used
 				{

@@ -200,6 +200,27 @@ def test_merge():
     check("merge of video and OSD", row == [(255, 255, 255), (1, 100, 255), (150, 127, 128)], (row, err))
 
 
+def test_mini_tv():
+    """A video window: the driver reports it in 720x576, hexadecimal."""
+    width, height = 1920, 1080
+    window = {"left": 360, "top": 288, "width": 180, "height": 144}
+    files = {"proc/stb/info/chipset": b"7252S\n", "dev/dvb/adapter0/video0": bytes((10, 20, 30)) * (width * height)}
+    files.update({f"proc/stb/vmpeg/0/dst_{name}": b"%x\n" % value for name, value in window.items()})
+    with Enigma2(bytes(4) * (width * height), width, height):
+        rc, out, err, _ = grab("-q", "-s", "-p", files=files)
+    box = picture(out).convert("RGB").getbbox() if rc == 0 else None
+    check("mini TV: place and size of the video", box == (960, 540, 1440, 810), (box, err))
+
+
+def test_numbers():
+    for args in (("-r", "abc"), ("-r", "12x"), ("-j", ""), ("-z", "one"), ("-i", "x")):
+        rc, out, _, _ = grab("-s", "-o", *args)
+        check(f"{' '.join(args)}: not a number is an error", rc == 1 and not out, rc)
+    with Enigma2(pattern(40, 30), 40, 30):
+        rc, _, err, _ = grab("-q", "-s", "-o", "-i 1")
+    check("'-i 1' in one argument, as OpenWebif calls it", rc == 0, err)
+
+
 def test_openwebif():
     count = grab("-q", "-s", "-v")[3]
     check("Broadcom: OpenWebif is not asked", count == 0, count)
@@ -213,6 +234,8 @@ test_jpeg_colours()
 test_framebuffer()
 test_hisilicon()
 test_merge()
+test_mini_tv()
+test_numbers()
 test_openwebif()
 print(f"{len(failed)} failed" if failed else "all tests passed")
 sys.exit(1 if failed else 0)

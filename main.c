@@ -2246,41 +2246,11 @@ int main(int argc, char **argv)
 	}
 	else
 	{
-		fp = fopen("/proc/stb/vmpeg/0/aspect", "r");
-		if (fp)
-		{
-			while (fgets(buf,sizeof(buf), fp))
-				sscanf(buf,"%x",(unsigned int *)&aspect);
-			fclose(fp);
-		}
-		fp = fopen("/proc/stb/vmpeg/0/dst_width", "r");
-		if (fp)
-		{
-			while (fgets(buf,sizeof(buf), fp))
-				sscanf(buf,"%x",(unsigned int *)&dst_width);
-			fclose(fp);
-		}
-		fp = fopen("/proc/stb/vmpeg/0/dst_height", "r");
-		if (fp)
-		{
-			while (fgets(buf,sizeof(buf), fp))
-				sscanf(buf,"%x",(unsigned int *)&dst_height);
-			fclose(fp);
-		}
-		fp = fopen("/proc/stb/vmpeg/0/dst_top", "r");
-		if (fp)
-		{
-			while (fgets(buf,sizeof(buf), fp))
-				sscanf(buf,"%x",(unsigned int *)&dst_top);
-			fclose(fp);
-		}
-		fp = fopen("/proc/stb/vmpeg/0/dst_left", "r");
-		if (fp)
-		{
-			while (fgets(buf,sizeof(buf), fp))
-				sscanf(buf,"%x",(unsigned int *)&dst_left);
-			fclose(fp);
-		}
+		readIntFromFile("/proc/stb/vmpeg/0/aspect", 16, &aspect);
+		readIntFromFile("/proc/stb/vmpeg/0/dst_width", 16, &dst_width);
+		readIntFromFile("/proc/stb/vmpeg/0/dst_height", 16, &dst_height);
+		readIntFromFile("/proc/stb/vmpeg/0/dst_top", 16, &dst_top);
+		readIntFromFile("/proc/stb/vmpeg/0/dst_left", 16, &dst_left);
 		if (dst_width == 720) dst_width = 0;
 		if (dst_height == 576) dst_height = 0;
 	}
@@ -4103,8 +4073,6 @@ void getvideo(unsigned char *video, int *xres, int *yres)
 	int res = 0;
 	int stride = 0;
 	const size_t max_video_pixels = stb_supports_uhd_grab_buffers() ? 3840U * 2160U : 1920U * 1080U;
-	FILE *fp;
-	char buf[256];
 
 	if ((mem_fd = open("/dev/mem", O_RDWR|O_SYNC) ) < 0)
 	{
@@ -4153,13 +4121,7 @@ void getvideo(unsigned char *video, int *xres, int *yres)
 
 		munmap((void*)data, 100);
 
-		fp=fopen("/proc/stb/vmpeg/0/yres","r");
-		if (fp)
-		{
-			while (fgets(buf,sizeof(buf),fp))
-				sscanf(buf,"%x",(unsigned int *)&res);
-			fclose(fp);
-		}
+		readIntFromFile("/proc/stb/vmpeg/0/yres", 16, &res);
 
 		if (!adr || !adr2)
 		{
@@ -4666,25 +4628,9 @@ dmerr:
 		*xres=0;
 		*yres=0;
 
-		fp = fopen("/proc/stb/vmpeg/0/xres","r");
-		if (fp)
-		{
-			while (fgets(buf,sizeof(buf),fp))
-			{
-				sscanf(buf,"%x",(unsigned int *)&stride);
-			}
-			fclose(fp);
-		}
+		readIntFromFile("/proc/stb/vmpeg/0/xres", 16, &stride);
 
-		fp = fopen("/proc/stb/vmpeg/0/yres","r");
-		if (fp)
-		{
-			while (fgets(buf,sizeof(buf),fp))
-			{
-				sscanf(buf,"%x",(unsigned int *)&res);
-			}
-			fclose(fp);
-		}
+		readIntFromFile("/proc/stb/vmpeg/0/yres", 16, &res);
 
 		if (stride <= 0 || res <= 0 || !grab_fits_buffers(stride, res))
 			return;
@@ -4834,24 +4780,8 @@ dmerr:
 		*xres=0;
 		*yres=0;
 
-		fp = fopen("/proc/stb/vmpeg/0/xres","r");
-		if (fp)
-		{
-			while (fgets(buf,sizeof(buf),fp))
-			{
-				sscanf(buf,"%x",(unsigned int *)&stride);
-			}
-			fclose(fp);
-		}
-		fp = fopen("/proc/stb/vmpeg/0/yres","r");
-		if (fp)
-		{
-			while (fgets(buf,sizeof(buf),fp))
-			{
-				sscanf(buf,"%x",(unsigned int *)&res);
-			}
-			fclose(fp);
-		}
+		readIntFromFile("/proc/stb/vmpeg/0/xres", 16, &stride);
+		readIntFromFile("/proc/stb/vmpeg/0/yres", 16, &res);
 
 		//if stride and res are zero return (please note that stillpictures will not be captured)
 		if((stride == 0)&&(res == 0)) return;
@@ -4867,7 +4797,8 @@ dmerr:
 		bpa_data.phys_addr = 0x00000000;
 		bpa_data.mem_size = 0;
 
-		fp = fopen("/proc/bpa2","r");
+		char buf[256];
+		FILE *fp = fopen("/proc/bpa2","r");
 		if (fp)
 		{
 			unsigned char found_part = 0;
@@ -5078,24 +5009,8 @@ dmerr:
 	else if (stb_type == XILLEON)
 	{
 		// grab xilleon pic from decoder memory
-		fp = fopen("/proc/stb/vmpeg/0/xres","r");
-		if (fp)
-		{
-			while (fgets(buf,sizeof(buf),fp))
-			{
-				sscanf(buf,"%x",(unsigned int *)&stride);
-			}
-			fclose(fp);
-		}
-		fp = fopen("/proc/stb/vmpeg/0/yres","r");
-		if (fp)
-		{
-			while (fgets(buf,sizeof(buf),fp))
-			{
-				sscanf(buf,"%x",(unsigned int *)&res);
-			}
-			fclose(fp);
-		}
+		readIntFromFile("/proc/stb/vmpeg/0/xres", 16, &stride);
+		readIntFromFile("/proc/stb/vmpeg/0/yres", 16, &res);
 
 		if((memory = (unsigned char*)mmap(0, 1920*1152*6, PROT_READ, MAP_SHARED, mem_fd, 0x6000000)) == MAP_FAILED)
 		{

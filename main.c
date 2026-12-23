@@ -2516,6 +2516,22 @@ int main(int argc, char **argv)
 		}
 		fprintf(stderr, "Video grab failed or returned empty frame; falling back to OSD-only screenshot\n");
 		osd_only = 1;
+		if (hisi_composited_all)
+		{
+			// the OSD was left to the snapshot that failed, get it now
+			hisi_composited_all = 0;
+			getosd(osd,&xres_o,&yres_o);
+			if (xres_o <= 0 || yres_o <= 0)
+			{
+				fprintf(stderr, "OSD grab failed or returned empty frame; not writing a fake 0x0 image\n");
+				free(video);
+				free(osd);
+				free(output);
+				if (hisi_lib_msp)    dlclose(hisi_lib_msp);
+				if (hisi_lib_common) dlclose(hisi_lib_common);
+				return 1;
+			}
+		}
 	}
 
 	if (osd_only)
@@ -2533,19 +2549,11 @@ int main(int argc, char **argv)
 
 	if (hisi_composited_all || aml_composited_all)
 	{
-		if (xres_v <= 0 || yres_v <= 0)
-		{
-			fprintf(stderr, "HiSi 3798: composed snapshot failed, empty video frame\n");
-			xres = 0;
-			yres = 0;
-		}
-		else
-		{
-			xres = xres_v;
-			yres = yres_v;
-			memcpy(output, video, (size_t)xres * (size_t)yres * 3U);
-			output_bytes = 3;
-		}
+		// an empty picture went the OSD-only way above
+		xres = xres_v;
+		yres = yres_v;
+		memcpy(output, video, (size_t)xres * (size_t)yres * 3U);
+		output_bytes = 3;
 		dst_left   = 0;
 		dst_top    = 0;
 		dst_width  = xres;

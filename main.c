@@ -2910,9 +2910,12 @@ post_merge:
 				{
 					const int xs = x * 4;
 					const int xd = x * 3;
+					// source and destination overlap in the first two pixels
+					const unsigned char blue = scanline[xs + 0];
+					const unsigned char green = scanline[xs + 1];
 					scanline[xd + 0] = scanline[xs + 2];
-					scanline[xd + 1] = scanline[xs + 1];
-					scanline[xd + 2] = scanline[xs + 0];
+					scanline[xd + 1] = green;
+					scanline[xd + 2] = blue;
 				}
 			}
 		}

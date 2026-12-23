@@ -113,8 +113,8 @@ Feel free to use the code for your own projects. See LICENSE file for details.
 #define FALLTHROUGH do {} while (0)
 #endif
 
-#define CLAMP(x)    ((x < 0) ? 0 : ((x > 255) ? 255 : x))
-#define SWAP(x,y)	do { x ^= y; y ^= x; x ^= y; } while (0)
+#define CLAMP(x)    (((x) < 0) ? 0 : (((x) > 255) ? 255 : (x)))
+#define SWAP(x,y)	do { (x) ^= (y); (y) ^= (x); (x) ^= (y); } while (0)
 
 #define RED565(x)    ((((x) >> (11 )) & 0x1f) << 3)
 #define GREEN565(x)  ((((x) >> (5 )) & 0x3f) << 2)
@@ -2242,35 +2242,35 @@ int main(int argc, char **argv)
 		if (fp)
 		{
 			while (fgets(buf,sizeof(buf), fp))
-				sscanf(buf,"%x",&aspect);
+				sscanf(buf,"%x",(unsigned int *)&aspect);
 			fclose(fp);
 		}
 		fp = fopen("/proc/stb/vmpeg/0/dst_width", "r");
 		if (fp)
 		{
 			while (fgets(buf,sizeof(buf), fp))
-				sscanf(buf,"%x",&dst_width);
+				sscanf(buf,"%x",(unsigned int *)&dst_width);
 			fclose(fp);
 		}
 		fp = fopen("/proc/stb/vmpeg/0/dst_height", "r");
 		if (fp)
 		{
 			while (fgets(buf,sizeof(buf), fp))
-				sscanf(buf,"%x",&dst_height);
+				sscanf(buf,"%x",(unsigned int *)&dst_height);
 			fclose(fp);
 		}
 		fp = fopen("/proc/stb/vmpeg/0/dst_top", "r");
 		if (fp)
 		{
 			while (fgets(buf,sizeof(buf), fp))
-				sscanf(buf,"%x",&dst_top);
+				sscanf(buf,"%x",(unsigned int *)&dst_top);
 			fclose(fp);
 		}
 		fp = fopen("/proc/stb/vmpeg/0/dst_left", "r");
 		if (fp)
 		{
 			while (fgets(buf,sizeof(buf), fp))
-				sscanf(buf,"%x",&dst_left);
+				sscanf(buf,"%x",(unsigned int *)&dst_left);
 			fclose(fp);
 		}
 		if (dst_width == 720) dst_width = 0;
@@ -4152,7 +4152,7 @@ void getvideo(unsigned char *video, int *xres, int *yres)
 		if (fp)
 		{
 			while (fgets(buf,sizeof(buf),fp))
-				sscanf(buf,"%x",&res);
+				sscanf(buf,"%x",(unsigned int *)&res);
 			fclose(fp);
 		}
 
@@ -4724,7 +4724,7 @@ dmerr:
 		{
 			while (fgets(buf,sizeof(buf),fp))
 			{
-				sscanf(buf,"%x",&stride);
+				sscanf(buf,"%x",(unsigned int *)&stride);
 			}
 			fclose(fp);
 		}
@@ -4734,7 +4734,7 @@ dmerr:
 		{
 			while (fgets(buf,sizeof(buf),fp))
 			{
-				sscanf(buf,"%x",&res);
+				sscanf(buf,"%x",(unsigned int *)&res);
 			}
 			fclose(fp);
 		}
@@ -4892,7 +4892,7 @@ dmerr:
 		{
 			while (fgets(buf,sizeof(buf),fp))
 			{
-				sscanf(buf,"%x",&stride);
+				sscanf(buf,"%x",(unsigned int *)&stride);
 			}
 			fclose(fp);
 		}
@@ -4901,7 +4901,7 @@ dmerr:
 		{
 			while (fgets(buf,sizeof(buf),fp))
 			{
-				sscanf(buf,"%x",&res);
+				sscanf(buf,"%x",(unsigned int *)&res);
 			}
 			fclose(fp);
 		}
@@ -5136,7 +5136,7 @@ dmerr:
 		{
 			while (fgets(buf,sizeof(buf),fp))
 			{
-				sscanf(buf,"%x",&stride);
+				sscanf(buf,"%x",(unsigned int *)&stride);
 			}
 			fclose(fp);
 		}
@@ -5145,7 +5145,7 @@ dmerr:
 		{
 			while (fgets(buf,sizeof(buf),fp))
 			{
-				sscanf(buf,"%x",&res);
+				sscanf(buf,"%x",(unsigned int *)&res);
 			}
 			fclose(fp);
 		}

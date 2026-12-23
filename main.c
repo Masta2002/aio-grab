@@ -6082,7 +6082,7 @@ void smooth_resize(const unsigned char *source, unsigned char *dest, int xsource
 		const unsigned int sy1=(fy*y)>>16; //floor()
 		// last y source pixel for calculating destination pixel
 		unsigned int sy2=sy1+(fy>>16);
-		if (fy & 0x7FFF) //ceil()
+		if ((fy & 0x7FFF) || sy2 == sy1) //ceil(), at least one line
 			sy2++;
 
 		int x;

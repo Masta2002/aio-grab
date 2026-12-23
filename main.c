@@ -2935,6 +2935,12 @@ post_merge:
 		cinfo.dct_method = JDCT_IFAST;
 		jpeg_set_defaults(&cinfo);
 		jpeg_set_quality(&cinfo,jpg_quality, TRUE);
+		if (jpg_quality >= 90)
+		{
+			// full colour resolution, half of it blurs small coloured text
+			cinfo.comp_info[0].h_samp_factor = 1;
+			cinfo.comp_info[0].v_samp_factor = 1;
+		}
 		jpeg_start_compress(&cinfo, TRUE);
 		while (cinfo.next_scanline < cinfo.image_height)
 		{

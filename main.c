@@ -4527,6 +4527,13 @@ void getvideo(unsigned char *video, int *xres, int *yres)
 
 		luma = (unsigned char *)malloc(stride*(ofs));
 		chroma = (unsigned char *)malloc(stride * ofs2);
+		if (!luma || !chroma)
+		{
+			fprintf(stderr, "getvideo: no memory for %d x %d\n", stride, (int)ofs);
+			free(luma);
+			free(chroma);
+			return;
+		}
 
 		int memory_tmp_size = 0;
 		// grabbing luma & chroma plane from the decoder memory
@@ -4922,7 +4929,11 @@ void getvideo(unsigned char *video, int *xres, int *yres)
 			SWAP(p[1], p[2]);
 		}
 planes_ready:
-		;
+		// the picture has no more lines than the planes that were read
+		if (res > ofs)
+			res = ofs;
+		if (res > ofs2 * 2)
+			res = ofs2 * 2;
 	}
 	else if (stb_type == DMNEW)
 	{
@@ -5681,7 +5692,7 @@ dmerr:
 		int pos = y * stride * 2;
 		const unsigned char* chroma_p = chroma + (y * stride);
 
-		for (x=stride; x != 0; x-=2)
+		for (x=stride; x > 1; x-=2) // an odd width never reached 0
 		{
 			int U = *chroma_p++;
 			int V = *chroma_p++;

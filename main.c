@@ -5,12 +5,12 @@ Based on the work of Seddi
 Contact: seddi@ihad.tv / http://www.ihad.tv
 
 This standalone binary will grab the video-picture convert it from
-yuv to rgb and resize it, if neccesary, to the same size as the framebuffer or
+yuv to rgb and resize it, if necessary, to the same size as the framebuffer or
 vice versa. For the DM7025 (Xilleon) and DM800/DM8000/DM500HD (Broadcom) the video will be
 grabbed directly from the decoder memory.
 It also grabs the framebuffer picture in 32Bit, 16Bit or in 8Bit mode with the
 correct colortable in 8Bit mode from the main graphics memory, because the
-FBIOGETCMAP is buggy on Vulcan/Pallas boxes and didnt give you the correct color
+FBIOGETCMAP is buggy on Vulcan/Pallas boxes and didn't give you the correct color
 map.
 Finally it will combine the pixmaps to one final picture by using the framebuffer
 alphamap and save it as bmp, jpeg or png file. So you will get the same picture
@@ -31,7 +31,6 @@ Feel free to use the code for your own projects. See LICENSE file for details.
 #include <string.h>
 #include <strings.h>
 #include <ctype.h>
-#include <inttypes.h>
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <sys/ioctl.h>
@@ -47,8 +46,6 @@ Feel free to use the code for your own projects. See LICENSE file for details.
 #include <linux/videodev2.h>
 #include <linux/dma-buf.h>
 #include <poll.h>
-#include <sys/stat.h>
-#include <stdbool.h>
 #include <stdint.h>
 #include <dlfcn.h>
 #include <dirent.h>
@@ -57,7 +54,6 @@ Feel free to use the code for your own projects. See LICENSE file for details.
 #include <endian.h>
 
 #if defined(__sh__)
-#include <sys/time.h>
 #include <bpamem.h>
 #endif
 
@@ -157,7 +153,7 @@ int timeval_subtract (struct timeval *result, struct timeval *x, struct timeval 
 #define E2EGL_CAPTURE_MAX_HEIGHT 2160U
 #define E2EGL_CAPTURE_MAX_PIXELS (E2EGL_CAPTURE_MAX_WIDTH * E2EGL_CAPTURE_MAX_HEIGHT)
 
-// dont change SPARE_RAM and DMA_BLOCKSIZE until you really know what you are doing !!!
+// don't change SPARE_RAM and DMA_BLOCKSIZE until you really know what you are doing !!!
 #define SPARE_RAM 252*1024*1024 // the last 4 MB is enough...
 #define DMA_BLOCKSIZE 0x3FF000 // should be big enough to hold a complete YUV 1920x1080 HD picture, otherwise it will not work properly on DM8000
 
@@ -2371,7 +2367,7 @@ int main(int argc, char **argv)
 		}
 	}
 
-	// merge video and osd if neccessary
+	// merge video and osd if necessary
 	if (video_only)
 	{
 		memcpy(output,video,xres*yres*3);
@@ -2381,11 +2377,11 @@ int main(int argc, char **argv)
 		if (!quiet)
 			fprintf(stderr, "Merge Video with Framebuffer ...\n");
 
-			if (aml_axis_active && axis_debug) {
-				fprintf(stderr, "[combine] dst=%d,%d %dx%d  vbuf=%dx%d  out=%dx%d\n", dst_left, dst_top, dst_width, dst_height, vbuf_w, vbuf_h, xres, yres);
-			}
+		if (aml_axis_active && axis_debug) {
+			fprintf(stderr, "[combine] dst=%d,%d %dx%d  vbuf=%dx%d  out=%dx%d\n", dst_left, dst_top, dst_width, dst_height, vbuf_w, vbuf_h, xres, yres);
+		}
 
-			combine(output, video, osd, dst_left, dst_top, vbuf_w ? vbuf_w : xres, vbuf_h ? vbuf_h : yres, xres, yres);
+		combine(output, video, osd, dst_left, dst_top, vbuf_w ? vbuf_w : xres, vbuf_h ? vbuf_h : yres, xres, yres);
 	}
 
 post_merge:
@@ -2623,7 +2619,7 @@ post_merge:
 		return 1;
 	}
 
-	// Thats all folks
+	// That's all folks
 	if (!quiet)
 		fprintf(stderr, "... Done !\n");
 
@@ -3715,7 +3711,7 @@ void getvideo_hisi(unsigned char *video, int *xres, int *yres)
 	}
 }
 
-// grabing the video picture
+// grabbing the video picture
 
 void getvideo2(unsigned char *video, int *xres, int *yres)
 {
@@ -4206,7 +4202,7 @@ void getvideo(unsigned char *video, int *xres, int *yres)
 			}
 
 			usleep(50000); 	// we try to get a full picture, its not possible to get a sync from the decoder so we use a delay
-							// and hope we get a good timing. dont ask me why, but every DM800 i tested so far produced a good
+							// and hope we get a good timing. don't ask me why, but every DM800 i tested so far produced a good
 							// result with a 50ms delay
 
 		}
@@ -5479,7 +5475,7 @@ static int getosd_e2egl(unsigned char *osd, int *xres, int *yres)
 	return 1;
 }
 
-// grabing the osd picture
+// grabbing the osd picture
 
 static int osd_has_pixels(const unsigned char *osd, int xres, int yres)
 {
@@ -5636,8 +5632,8 @@ void getosd(unsigned char *osd, int *xres, int *yres)
 			fprintf(stderr, "Grabbing 8bit Framebuffer ...\n");
 		unsigned short color;
 
-		// Read Color Palette directly from the main memory, because the FBIOGETCMAP is buggy on dream and didnt
-		// gives you the correct colortable !
+		// Read Color Palette directly from the main memory, because the FBIOGETCMAP is buggy on dream and didn't
+		// give you the correct colortable !
 		int mem_fd;
 		unsigned char *memory;
 		unsigned short rd[256], gn[256], bl[256], tr[256];
@@ -5782,7 +5778,7 @@ void smooth_resize(const unsigned char *source, unsigned char *dest, int xsource
 			// we do this for every color
 			for (c=0; c<colors; c++)
 			{
-				// calculationg destination pixel
+				// calculating destination pixel
 				tmp_i=0;
 				dpixel=0;
 

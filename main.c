@@ -6224,6 +6224,13 @@ void fast_resize(const unsigned char *source, unsigned char *dest, int xsource, 
     }
 }
 
+// x / 255, rounded; exact for 0 to 255 * 255
+static inline int div255(int x)
+{
+	x += 128;
+	return (x + (x >> 8)) >> 8;
+}
+
 // combining pixmaps by using an alphamap
 void combine(unsigned char *output, const unsigned char *video, const unsigned char *osd, int vleft, int vtop, int vwidth, int vheight, int xres, int yres)
 {
@@ -6238,9 +6245,9 @@ void combine(unsigned char *output, const unsigned char *video, const unsigned c
 		for (x = 0; x < xres; x++)
 		{
 			const int apos=pos1+3;
-			output[vpos1++] =  (( osd[pos1++] * osd[apos] ) ) >>8;
-			output[vpos1++] =  (( osd[pos1++] * osd[apos] ) ) >>8;
-			output[vpos1++] =  (( osd[pos1++] * osd[apos] ) ) >>8;
+			output[vpos1++] = div255(osd[pos1++] * osd[apos]);
+			output[vpos1++] = div255(osd[pos1++] * osd[apos]);
+			output[vpos1++] = div255(osd[pos1++] * osd[apos]);
 			pos1++; // skip alpha byte
 		}
 	}
@@ -6253,9 +6260,9 @@ void combine(unsigned char *output, const unsigned char *video, const unsigned c
 		for (x = 0; x < vleft; x++)
 		{
 			int apos=pos1+3;
-			output[vpos1++] =  (( osd[pos1++] * osd[apos] ) ) >>8;
-			output[vpos1++] =  (( osd[pos1++] * osd[apos] ) ) >>8;
-			output[vpos1++] =  (( osd[pos1++] * osd[apos] ) ) >>8;
+			output[vpos1++] = div255(osd[pos1++] * osd[apos]);
+			output[vpos1++] = div255(osd[pos1++] * osd[apos]);
+			output[vpos1++] = div255(osd[pos1++] * osd[apos]);
 			pos1++; // skip alpha byte
 		}
 		for (x = vleft; x < vright; x++)
@@ -6263,17 +6270,17 @@ void combine(unsigned char *output, const unsigned char *video, const unsigned c
 			int apos=pos1+3;
 			int a2 = 0xFF - osd[apos];
 			int pixel = ((y - vtop) * vwidth + (x - vleft)) * 3;
-			output[vpos1++] =  ( ( video[pixel + 0] * a2 ) + ( osd[pos1++] * osd[apos] ) ) >>8;
-			output[vpos1++] =  ( ( video[pixel + 1] * a2 ) + ( osd[pos1++] * osd[apos] ) ) >>8;
-			output[vpos1++] =  ( ( video[pixel + 2] * a2 ) + ( osd[pos1++] * osd[apos] ) ) >>8;
+			output[vpos1++] = div255(video[pixel + 0] * a2 + osd[pos1++] * osd[apos]);
+			output[vpos1++] = div255(video[pixel + 1] * a2 + osd[pos1++] * osd[apos]);
+			output[vpos1++] = div255(video[pixel + 2] * a2 + osd[pos1++] * osd[apos]);
 			pos1++; // skip alpha byte
 		}
 		for (x = vright; x < xres; x++)
 		{
 			int apos=pos1+3;
-			output[vpos1++] =  (( osd[pos1++] * osd[apos] ) ) >>8;
-			output[vpos1++] =  (( osd[pos1++] * osd[apos] ) ) >>8;
-			output[vpos1++] =  (( osd[pos1++] * osd[apos] ) ) >>8;
+			output[vpos1++] = div255(osd[pos1++] * osd[apos]);
+			output[vpos1++] = div255(osd[pos1++] * osd[apos]);
+			output[vpos1++] = div255(osd[pos1++] * osd[apos]);
 			pos1++; // skip alpha byte
 		}
 	}
@@ -6285,9 +6292,9 @@ void combine(unsigned char *output, const unsigned char *video, const unsigned c
 		for (x = 0; x < xres; x++)
 		{
 			int apos=pos1+3;
-			output[vpos1++] =  (( osd[pos1++] * osd[apos] ) ) >>8;
-			output[vpos1++] =  (( osd[pos1++] * osd[apos] ) ) >>8;
-			output[vpos1++] =  (( osd[pos1++] * osd[apos] ) ) >>8;
+			output[vpos1++] = div255(osd[pos1++] * osd[apos]);
+			output[vpos1++] = div255(osd[pos1++] * osd[apos]);
+			output[vpos1++] = div255(osd[pos1++] * osd[apos]);
 			pos1++; // skip alpha byte
 		}
 	}

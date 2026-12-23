@@ -2774,11 +2774,15 @@ post_merge:
 		// write bmp
 		unsigned char hdr[14 + 40];
 		int i = 0;
+		// every bmp row is padded to a multiple of 4 bytes
+		static const unsigned char padding[3] = {0, 0, 0};
+		const int row_bytes = xres * output_bytes;
+		const int row_padding = (4 - (row_bytes & 3)) & 3;
 #define PUT32(x) hdr[i++] = ((x)&0xFF); hdr[i++] = (((x)>>8)&0xFF); hdr[i++] = (((x)>>16)&0xFF); hdr[i++] = (((x)>>24)&0xFF);
 #define PUT16(x) hdr[i++] = ((x)&0xFF); hdr[i++] = (((x)>>8)&0xFF);
 #define PUT8(x) hdr[i++] = ((x)&0xFF);
 		PUT8('B'); PUT8('M');
-		PUT32((((xres * yres) * 3 + 3) &~ 3) + 14 + 40);
+		PUT32((row_bytes + row_padding) * yres + 14 + 40);
 		PUT16(0); PUT16(0); PUT32(14 + 40);
 		PUT32(40); PUT32(xres); PUT32(yres);
 		PUT16(1);
@@ -2791,7 +2795,11 @@ post_merge:
 
 		int y;
 		for (y=yres-1; y>=0 ; y-=1)
-			fwrite(output+(y*xres*output_bytes),xres*output_bytes,1,fd2);
+		{
+			fwrite(output+(y*row_bytes),row_bytes,1,fd2);
+			if (row_padding)
+				fwrite(padding,row_padding,1,fd2);
+		}
 	}
 	else if (use_png)
 	{

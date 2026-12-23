@@ -2744,7 +2744,7 @@ post_merge:
 			ofs=(yres_neu-yres)>>1;
 			memmove(output+ofs*xres*output_bytes,output,xres*yres*output_bytes);
 			memset(output,0,ofs*xres*output_bytes);
-			memset(output+ofs*xres*3+xres*yres*output_bytes,0,ofs*xres*output_bytes);
+			memset(output+(ofs+yres)*xres*output_bytes,0,(yres_neu-yres-ofs)*xres*output_bytes);
 		}
 		yres=yres_neu;
 	}

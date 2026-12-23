@@ -2691,11 +2691,7 @@ int main(int argc, char **argv)
 			if (!quiet)
 				fprintf(stderr, "Resizing OSD to %d x %d ...\n", xres, yres);
 
-			fprintf(stderr, "before resize\n");
 			resize(osd, output, xres_o, yres_o, xres, yres, 4);
-			fprintf(stderr, "after resize\n");  // kommt das?
-
-			//resize(osd, output, xres_o, yres_o, xres, yres, 4);
 			memcpy(osd, output, xres * yres * 4);
 		}
 

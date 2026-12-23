@@ -2283,11 +2283,6 @@ int main(int argc, char **argv)
 		xres=xres_v;
 		yres=yres_v;
 	}
-	else if (osd_only)
-	{
-		xres=xres_o;
-		yres=yres_o;
-	}
 	else if (xres_o == xres_v && yres_o == yres_v && !dst_top && !dst_left && !dst_width && !dst_height)
 	{
 		xres=xres_v;
@@ -4291,35 +4286,7 @@ void getvideo(unsigned char *video, int *xres, int *yres)
 			dat1=xtmp;
 			for (ytmp = 0; ytmp < ofs; ytmp++)
 			{
-				if (stb_type == BRCM7439)
-				{
-					if (t & 0x100)
-					{
-						int cp = xsub % 0x20 ?: 0x20; // cp = xsub % 0x20 ? xsub % 0x20 : 0x20;
-						switch (xsub)
-						{
-							case 0x61 ... 0x80:
-								memcpy(luma + dat1 + 0x60, memory_tmp+pageoffset + t + 0x40, cp);
-								cp = 0x20;
-								FALLTHROUGH;
-							case 0x41 ... 0x60:
-								memcpy(luma + dat1 + 0x40, memory_tmp+pageoffset + t + 0x60, cp);
-								cp = 0x20;
-								FALLTHROUGH;
-							case 0x21 ... 0x40:
-								memcpy(luma + dat1 + 0x20, memory_tmp+pageoffset + t + 0x00, cp);
-								cp = 0x20;
-								FALLTHROUGH;
-							default:
-								memcpy(luma + dat1 + 0x00, memory_tmp+pageoffset + t + 0x20, cp);
-						}
-					}
-					else
-					{
-						memcpy(luma+dat1,memory_tmp+pageoffset+t,xsub); // luma
-					}
-				}
-				else if (stb_type == BRCM7439DAGS)
+				if (stb_type == BRCM7439DAGS)
 				{
 					if (t & 0x200)
 					{
@@ -4441,35 +4408,7 @@ void getvideo(unsigned char *video, int *xres, int *yres)
 			dat1=xtmp;
 			for (ytmp = 0; ytmp < ofs2; ytmp++)
 			{
-				if (stb_type == BRCM7439)
-				{
-					if (t2 & 0x100)
-					{
-						int cp = xsub % 0x20 ?: 0x20;
-						switch (xsub)
-						{
-							case 0x61 ... 0x80:
-								memcpy(chroma + dat1 + 0x60,memory_tmp+pageoffset+offset + t2 + 0x40, cp);
-								cp = 0x20;
-								FALLTHROUGH;
-							case 0x41 ... 0x60:
-								memcpy(chroma + dat1 + 0x40, memory_tmp+pageoffset+offset + t2 + 0x60, cp);
-								cp = 0x20;
-								FALLTHROUGH;
-							case 0x21 ... 0x40:
-								memcpy(chroma + dat1 + 0x20, memory_tmp+pageoffset+offset + t2 + 0x00, cp);
-								cp = 0x20;
-								FALLTHROUGH;
-							default:
-								memcpy(chroma + dat1 + 0x00, memory_tmp+pageoffset+offset + t2 + 0x20, cp);
-						}
-					}
-					else
-					{
-						memcpy(chroma+dat1,memory_tmp+pageoffset+offset+t2,xsub); // chroma
-					}
-				}
-				else if (stb_type == BRCM7439DAGS)
+				if (stb_type == BRCM7439DAGS)
 				{
 					if (t2 & 0x200)
 					{

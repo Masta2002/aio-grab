@@ -171,6 +171,7 @@ static const int yuv2rgbtable_bv[256] = {
 void getvideo_hisi(unsigned char *video, int *xres, int *yres);
 static int hisi_uses_chip_backend(void);
 static int hisi_uses_composited_snapshot(void);
+static int grab_get_fb_size(int *w, int *h);
 void getvideo(unsigned char *video, int *xres, int *yres);
 static void getvideo_gtx(unsigned char *video, int *xres, int *yres);
 static void getvideo_dreamvideo(unsigned char *video, int *xres, int *yres);
@@ -204,6 +205,14 @@ static int stb_supports_uhd_grab_buffers(void)
 static int e2egl_capture_available(void)
 {
 	return access(E2EGL_CAPTURE_SOCKET, F_OK) == 0;
+}
+
+/* pixels the video, OSD and output buffers of main() have room for */
+static size_t grab_buffer_pixels = 1920U * 1080U;
+
+static int grab_fits_buffers(size_t width, size_t height)
+{
+	return width && height && width <= grab_buffer_pixels / height;
 }
 
 static int chr_luma_stride = 0x40;
@@ -1206,7 +1215,7 @@ static int getvideo_amlvideo2(unsigned char *video, int *xres, int *yres, unsign
 	}
 	w &= ~1;
 	h &= ~1;
-	if (w <= 0 || h <= 0)
+	if (w <= 0 || h <= 0 || !grab_fits_buffers(w, h))
 		return -1;
 
 	fmt_w0 = cap_w;
@@ -2404,6 +2413,14 @@ int main(int argc, char **argv)
 	else if (stb_type == VULCAN || stb_type == PALLAS)
 		mallocsize = 720U * 576U;
 
+	// a framebuffer larger than that, e.g. a 2560x1440 skin without e2egl
+	int fb_w = 0, fb_h = 0;
+	if (grab_get_fb_size(&fb_w, &fb_h) == 0 && fb_w > 0 && fb_h > 0 &&
+	    fb_w <= (int)E2EGL_CAPTURE_MAX_WIDTH && fb_h <= (int)E2EGL_CAPTURE_MAX_HEIGHT &&
+	    (size_t)fb_w * (size_t)fb_h > mallocsize)
+		mallocsize = (size_t)fb_w * (size_t)fb_h;
+	grab_buffer_pixels = mallocsize;
+
 	video = (unsigned char *)malloc(mallocsize * 3U);
 	osd = (unsigned char *)malloc(mallocsize * 4U);
 
@@ -3355,7 +3372,8 @@ static int hisi_uses_composited_snapshot(void)
 	return stb_type == HISI_3798MV200 || stb_type == HISI_3798MV300;
 }
 
-static int hisi_get_fb_size(int *w, int *h)
+/* size of the framebuffer getosd() reads */
+static int grab_get_fb_size(int *w, int *h)
 {
 	int fd;
 	struct fb_var_screeninfo var;
@@ -3363,9 +3381,9 @@ static int hisi_get_fb_size(int *w, int *h)
 		return -1;
 	*w = 0;
 	*h = 0;
-	fd = open("/dev/fb0", O_RDONLY);
+	fd = open(stb_type == WETEK ? "/dev/fb/2" : "/dev/fb/0", O_RDONLY);
 	if (fd < 0)
-		fd = open("/dev/fb/0", O_RDONLY);
+		fd = open(stb_type == WETEK ? "/dev/fb2" : "/dev/fb0", O_RDONLY);
 	if (fd < 0)
 		return -1;
 	memset(&var, 0, sizeof(var));
@@ -3462,7 +3480,7 @@ static void getvideo_hisi_snapshot(unsigned char *video, int *xres, int *yres)
 		goto cleanup_sys;
 	}
 
-	if (!pFrame->u32Width || !pFrame->u32Height ||
+	if (!grab_fits_buffers(pFrame->u32Width, pFrame->u32Height) ||
 		!pFrame->u32YPhyAddr || !pFrame->u32CPhyAddr) {
 		fprintf(stderr, "getvideo_hisi: invalid frame info\n");
 		goto cleanup_snapshot;
@@ -3735,7 +3753,7 @@ static int getvideo_hisi_3716mv410_procfs(unsigned char *video, int *xres, int *
 		usleep(50000);
 	}
 
-	if (!w || !h || need <= 0 || !capfile[0]) {
+	if (!w || !h || need <= 0 || !capfile[0] || !grab_fits_buffers(w, h)) {
 		fprintf(stderr, "getvideo_hisi_3716mv410: no usable capture file in %s\n", HISI_410_CAPTURE_DIR);
 		goto out;
 	}
@@ -3888,7 +3906,7 @@ static void getvideo_hisi_3716vo(unsigned char *video, int *xres, int *yres)
 		goto cleanup_capture;
 	}
 
-	if (hisi_get_fb_size(&out_w, &out_h) < 0 || out_w <= 0 || out_h <= 0) {
+	if (grab_get_fb_size(&out_w, &out_h) < 0 || out_w <= 0 || out_h <= 0) {
 		out_w = (int)capW;
 		out_h = (int)capH;
 	}
@@ -4350,6 +4368,9 @@ static void getvideo_dreamvideo(unsigned char *video, int *xres, int *yres)
 	w = (cw >> shift) & ~1;
 	h = (ch >> shift) & ~1;
 	swap = f.fourcc == DRM_FOURCC_NV21;
+	/* e.g. 4096x2160 is still wider than Full HD */
+	if (w <= 0 || h <= 0 || !grab_fits_buffers(w, h))
+		goto out;
 
 	for (i = 0; i < n; i++) {
 		struct dma_buf_sync sync = { DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ };
@@ -4965,7 +4986,8 @@ planes_ready:
 		const size_t source_stride = (size_t)vf.stride[0];
 		mapLength = source_stride * (size_t)vf.height[0];
 
-		if (vf.width[0] <= 0 || vf.height[0] <= 0 || source_stride < packed_stride || mapLength == 0)
+		if (vf.width[0] <= 0 || vf.height[0] <= 0 || source_stride < packed_stride || mapLength == 0 ||
+		    !grab_fits_buffers(vf.width[0], vf.height[0]))
 		{
 			fprintf(stderr,
 				"getvideo: invalid frame geometry width=%d height=%d stride=%d packed_stride=%zu\n",
@@ -5032,7 +5054,8 @@ dmerr:
 			fclose(fp);
 		}
 
-		if((stride == 0) || (res == 0)) return;
+		if (stride <= 0 || res <= 0 || !grab_fits_buffers(stride, res))
+			return;
 
 		fd = open("/dev/amvideocap0", O_RDWR);
 		if (fd < 0)
@@ -5791,7 +5814,7 @@ static int getosd_e2egl(unsigned char *osd, int *xres, int *yres)
 
 	const size_t row_bytes = width * 4U;
 	if (height > ((size_t)-1) / row_bytes ||
-	    width * height > max_pixels ||
+	    width * height > max_pixels || !grab_fits_buffers(width, height) ||
 	    stride < row_bytes || stride > 32768U)
 	{
 		if (!quiet)
@@ -5948,7 +5971,15 @@ void getosd(unsigned char *osd, int *xres, int *yres)
 		return;
 	}
 
-	unsigned char *fb_page = lfb + fb_offset;
+	if (!grab_fits_buffers(var_screeninfo.xres, var_screeninfo.yres))
+	{
+		fprintf(stderr, "Framebuffer: %u x %u is too large\n", var_screeninfo.xres, var_screeninfo.yres);
+		munmap(lfb, fix_screeninfo.smem_len);
+		close(fb);
+		return;
+	}
+
+	const unsigned char *fb_page = lfb + fb_offset;
 
 	if ( var_screeninfo.bits_per_pixel == 32 )
 	{

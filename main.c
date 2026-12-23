@@ -53,6 +53,7 @@ Feel free to use the code for your own projects. See LICENSE file for details.
 #include <dlfcn.h>
 #include <dirent.h>
 #include <errno.h>
+#include <limits.h>
 #include <elf.h>
 #include <endian.h>
 
@@ -1742,6 +1743,21 @@ static int grab_ffmpeg_snapshot(const char *filename, int video_only, int osd_on
 	return ret;
 }
 
+/* the number of an option, everything else is an error */
+static int parse_number(int option, const char *text, int *number)
+{
+	char *end;
+	errno = 0;
+	long value = strtol(text, &end, 10);
+	if (end == text || *end || errno || value < INT_MIN || value > INT_MAX)
+	{
+		fprintf(stderr, "Error: -%c needs a number, not '%s'!\n", option, text);
+		return -1;
+	}
+	*number = (int)value;
+	return 0;
+}
+
 // main program
 
 int main(int argc, char **argv)
@@ -2292,7 +2308,8 @@ int main(int argc, char **argv)
 				osd_only=0;
 				break;
 			case 'i': // Video device
-				video_dev=atoi(optarg);
+				if (parse_number(c, optarg, &video_dev) < 0)
+					return 1;
 				break;
 			case 'd': // always use OSD resolution
 				use_osd_res=1;
@@ -2302,7 +2319,8 @@ int main(int argc, char **argv)
 				++quiet;
 				break;
 			case 'r': // use given resolution
-				width=atoi(optarg);
+				if (parse_number(c, optarg, &width) < 0)
+					return 1;
 				{
 					int max_resize_width = (stb_supports_uhd_grab_buffers() || e2egl_capture_available()) ? 3840 : 1920;
 					if (width < 0 || width > max_resize_width)
@@ -2330,7 +2348,8 @@ int main(int argc, char **argv)
 			case 'j': // use jpg file format
 				use_jpg=1;
 				use_png=0;
-				jpg_quality=atoi(optarg);
+				if (parse_number(c, optarg, &jpg_quality) < 0)
+					return 1;
 				if (filename)
 					filename = "/tmp/screenshot.jpg";
 				break;
@@ -2338,7 +2357,8 @@ int main(int argc, char **argv)
 				no_aspect=1;
 				break;
 			case 'z': // png compression level
-				png_level=atoi(optarg);
+				if (parse_number(c, optarg, &png_level) < 0)
+					return 1;
 				if (png_level < 0 || png_level > 9)
 				{
 					fprintf(stderr, "Error: -z (level) must be between 0 and 9!\n");

@@ -109,8 +109,20 @@ Feel free to use the code for your own projects. See LICENSE file for details.
 #define FALLTHROUGH do {} while (0)
 #endif
 
-#define CLAMP(x)    (((x) < 0) ? 0 : (((x) > 255) ? 255 : (x)))
-#define SWAP(x,y)	do { (x) ^= (y); (y) ^= (x); (x) ^= (y); } while (0)
+static inline int clamp255(int x)
+{
+	return x < 0 ? 0 : (x > 255 ? 255 : x);
+}
+
+/* the decoders store the bytes of every 32 bit word the other way round */
+static inline void reverse4(unsigned char *p)
+{
+	const unsigned char p0 = p[0], p1 = p[1];
+	p[0] = p[3];
+	p[1] = p[2];
+	p[2] = p1;
+	p[3] = p0;
+}
 
 #define RED565(x)    ((((x) >> (11 )) & 0x1f) << 3)
 #define GREEN565(x)  ((((x) >> (5 )) & 0x3f) << 2)
@@ -2559,7 +2571,9 @@ post_merge:
 				for (x=0; x<xres; x++)
 				{
 					int x2=x*3;
-					SWAP(output[x2+xres1],output[x2+xres2]);
+					const unsigned char blue = output[x2+xres1];
+					output[x2+xres1] = output[x2+xres2];
+					output[x2+xres2] = blue;
 				}
 			}
 		}
@@ -3181,9 +3195,9 @@ static void getvideo_hisi_snapshot(unsigned char *video, int *xres, int *yres)
 			u -= 128;
 			v -= 128;
 
-			int r = CLAMP((298 * y + 409 * v + 128) >> 8);
-			int g = CLAMP((298 * y - 100 * u - 208 * v + 128) >> 8);
-			int b = CLAMP((298 * y + 516 * u + 128) >> 8);
+			int r = clamp255((298 * y + 409 * v + 128) >> 8);
+			int g = clamp255((298 * y - 100 * u - 208 * v + 128) >> 8);
+			int b = clamp255((298 * y + 516 * u + 128) >> 8);
 
 			int off = (i * w + j) * 3;
 			video[off + 0] = (unsigned char)b;
@@ -3340,9 +3354,9 @@ static void hisi_410_i420_to_bgr(const unsigned char *yuv, unsigned char *bgr, i
 			u -= 128;
 			v -= 128;
 
-			int r = CLAMP((298 * y + 409 * v + 128) >> 8);
-			int g = CLAMP((298 * y - 100 * u - 208 * v + 128) >> 8);
-			int b = CLAMP((298 * y + 516 * u + 128) >> 8);
+			int r = clamp255((298 * y + 409 * v + 128) >> 8);
+			int g = clamp255((298 * y - 100 * u - 208 * v + 128) >> 8);
+			int b = clamp255((298 * y + 516 * u + 128) >> 8);
 
 			size_t off = ((size_t)yy * (size_t)w + (size_t)xx) * 3U;
 			bgr[off + 0] = (unsigned char)b;
@@ -4055,9 +4069,9 @@ static void getvideo_dreamvideo(unsigned char *video, int *xres, int *yres)
 				Y = lp[sx];
 			Y = yuv2rgbtable_y[Y];
 			/* grab keeps BGR, as the other backends */
-			out[0] = CLAMP((Y + yuv2rgbtable_ru[U]) >> 16);
-			out[1] = CLAMP((Y - yuv2rgbtable_gv[V] - yuv2rgbtable_gu[U]) >> 16);
-			out[2] = CLAMP((Y + yuv2rgbtable_bv[V]) >> 16);
+			out[0] = clamp255((Y + yuv2rgbtable_ru[U]) >> 16);
+			out[1] = clamp255((Y - yuv2rgbtable_gv[V] - yuv2rgbtable_gu[U]) >> 16);
+			out[2] = clamp255((Y + yuv2rgbtable_bv[V]) >> 16);
 			out += 3;
 		}
 	}
@@ -4523,16 +4537,14 @@ void getvideo(unsigned char *video, int *xres, int *yres)
 		for (t = 0; t < count; ++t)
 		{
 			unsigned char* p = luma + (4 * t);
-			SWAP(p[0], p[3]);
-			SWAP(p[1], p[2]);
+			reverse4(p);
 		}
 		count = (stride*ofs2) >> 2;
 		#pragma omp parallel for
 		for (t = 0; t < count; ++t)
 		{
 			unsigned char* p = chroma + (4 * t);
-			SWAP(p[0], p[3]);
-			SWAP(p[1], p[2]);
+			reverse4(p);
 		}
 planes_ready:
 		// the picture has no more lines than the planes that were read
@@ -5302,35 +5314,39 @@ dmerr:
 			int BV=yuv2rgbtable_bv[V];
 
 			if (stb_type == XILLEON) //on xilleon we use bgr instead of rgb so simply swap the coeffs
-				SWAP(RU,BV);
+			{
+				const int tmp = RU;
+				RU = BV;
+				BV = tmp;
+			}
 
 			// now we do 4 pixels on each iteration this is more code but much faster
 			int Y=yuv2rgbtable_y[luma[pos]];
 
-			video[out1]=CLAMP((Y + RU)>>16);
-			video[out1+1]=CLAMP((Y - GV - GU)>>16);
-			video[out1+2]=CLAMP((Y + BV)>>16);
+			video[out1]=clamp255((Y + RU)>>16);
+			video[out1+1]=clamp255((Y - GV - GU)>>16);
+			video[out1+2]=clamp255((Y + BV)>>16);
 
 			Y=yuv2rgbtable_y[luma[stride+pos]];
 
-			video[out1+rgbstride]=CLAMP((Y + RU)>>16);
-			video[out1+1+rgbstride]=CLAMP((Y - GV - GU)>>16);
-			video[out1+2+rgbstride]=CLAMP((Y + BV)>>16);
+			video[out1+rgbstride]=clamp255((Y + RU)>>16);
+			video[out1+1+rgbstride]=clamp255((Y - GV - GU)>>16);
+			video[out1+2+rgbstride]=clamp255((Y + BV)>>16);
 
 			pos++;
 			out1+=3;
 
 			Y=yuv2rgbtable_y[luma[pos]];
 
-			video[out1]=CLAMP((Y + RU)>>16);
-			video[out1+1]=CLAMP((Y - GV - GU)>>16);
-			video[out1+2]=CLAMP((Y + BV)>>16);
+			video[out1]=clamp255((Y + RU)>>16);
+			video[out1+1]=clamp255((Y - GV - GU)>>16);
+			video[out1+2]=clamp255((Y + BV)>>16);
 
 			Y=yuv2rgbtable_y[luma[stride+pos]];
 
-			video[out1+rgbstride]=CLAMP((Y + RU)>>16);
-			video[out1+1+rgbstride]=CLAMP((Y - GV - GU)>>16);
-			video[out1+2+rgbstride]=CLAMP((Y + BV)>>16);
+			video[out1+rgbstride]=clamp255((Y + RU)>>16);
+			video[out1+1+rgbstride]=clamp255((Y - GV - GU)>>16);
+			video[out1+2+rgbstride]=clamp255((Y + BV)>>16);
 
 			out1+=3;
 			pos++;
@@ -5658,9 +5674,9 @@ void getosd(unsigned char *osd, int *xres, int *yres)
 
 				yuv = memory[pos1] << 8 | memory[pos1+1];
 
-				rd[pos2]=CLAMP((76310*(YFB(yuv)-16) + 104635*(CRFB(yuv)-128))>>16);
-				gn[pos2]=CLAMP((76310*(YFB(yuv)-16) - 53294*(CRFB(yuv)-128) - 25690*(CBFB(yuv)-128))>>16);
-				bl[pos2]=CLAMP((76310*(YFB(yuv)-16) + 132278*(CBFB(yuv)-128))>>16);
+				rd[pos2]=clamp255((76310*(YFB(yuv)-16) + 104635*(CRFB(yuv)-128))>>16);
+				gn[pos2]=clamp255((76310*(YFB(yuv)-16) - 53294*(CRFB(yuv)-128) - 25690*(CBFB(yuv)-128))>>16);
+				bl[pos2]=clamp255((76310*(YFB(yuv)-16) + 132278*(CBFB(yuv)-128))>>16);
 
 				if (yuv == 0) // transparency is a bit tricky, there is a 2 bit blending value BFFB(yuv), but not really used
 				{

@@ -2321,7 +2321,7 @@ int main(int argc, char **argv)
 				width=atoi(optarg);
 				{
 					int max_resize_width = (stb_supports_uhd_grab_buffers() || e2egl_capture_available()) ? 3840 : 1920;
-					if (width > max_resize_width)
+					if (width < 0 || width > max_resize_width)
 					{
 						fprintf(stderr, "Error: -r (size) is limited to %d pixels!\n", max_resize_width);
 						return 1;
@@ -2727,8 +2727,34 @@ post_merge:
 	{
 		if (!quiet)
 			fprintf(stderr, "Resizing Screenshot to %d x %d ...\n",width,yres*width/xres);
-		resize(output,osd,xres,yres,width,(yres*width/xres),output_bytes);
-		yres=yres*width/xres;
+		int height = yres*width/xres;
+		if (height < 1)
+			height = 1;
+
+		// a 4:3 or 5:4 picture gets higher than the buffers, -l adds bars
+		size_t rows = width * 0.8 + 1;
+		if (rows < (size_t)height)
+			rows = height;
+		size_t size = (size_t)width * rows * 4U;
+		if (size < (size_t)xres * (size_t)yres * 4U)
+			size = (size_t)xres * (size_t)yres * 4U;
+		unsigned char *new_output = (unsigned char *)realloc(output, size);
+		if (new_output)
+			output = new_output;
+		unsigned char *new_osd = (unsigned char *)realloc(osd, size);
+		if (new_osd)
+			osd = new_osd;
+		if (!new_output || !new_osd)
+		{
+			fprintf(stderr, "Out of memory while resizing\n");
+			free(video);
+			free(osd);
+			free(output);
+			return 1;
+		}
+
+		resize(output,osd,xres,yres,width,height,output_bytes);
+		yres=height;
 		xres=width;
 		memcpy(output,osd,xres*yres*output_bytes);
 	}

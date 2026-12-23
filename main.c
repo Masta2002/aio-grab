@@ -4385,6 +4385,7 @@ void getvideo(unsigned char *video, int *xres, int *yres)
 	int t;
 	int res = 0;
 	int stride = 0;
+	const size_t max_video_pixels = stb_supports_uhd_grab_buffers() ? 3840U * 2160U : 1920U * 1080U;
 	FILE *fp;
 	char buf[256];
 
@@ -4436,15 +4437,21 @@ void getvideo(unsigned char *video, int *xres, int *yres)
 		munmap((void*)data, 100);
 
 		fp=fopen("/proc/stb/vmpeg/0/yres","r");
-		while (fgets(buf,sizeof(buf),fp))
-			sscanf(buf,"%x",&res);
-		fclose(fp);
+		if (fp)
+		{
+			while (fgets(buf,sizeof(buf),fp))
+				sscanf(buf,"%x",&res);
+			fclose(fp);
+		}
 
 		if (!adr || !adr2)
 		{
-			*xres = stride;
-			*yres = res;
-			memset(video, 0, *xres * *yres * 3);
+			if (stride > 0 && res > 0 && (size_t)stride <= max_video_pixels / (size_t)res)
+			{
+				*xres = stride;
+				*yres = res;
+				memset(video, 0, (size_t)stride * (size_t)res * 3U);
+			}
 			return;
 		}
 
@@ -5560,7 +5567,6 @@ dmerr:
 
 	close(mem_fd);
 
-	const size_t max_video_pixels = stb_supports_uhd_grab_buffers() ? 3840U * 2160U : 1920U * 1080U;
 	if (stride <= 0 || res <= 0 ||
 	    (size_t)stride > max_video_pixels / (size_t)res)
 	{

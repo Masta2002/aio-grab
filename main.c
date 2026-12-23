@@ -2284,7 +2284,7 @@ int main(int argc, char **argv)
 					"-v only grab video\n"
 					"-i (video device) to grab video (default 0)\n"
 					"-d always use osd resolution (good for skinshots)\n"
-					"-n dont correct 16:9 aspect ratio\n"
+					"-n don't correct 16:9 aspect ratio\n"
 					"-r (size) resize to a fixed width, maximum: 1920, 3840 on e2egl/UHD boxes\n"
 					"-l always 4:3, create letterbox if 16:9\n"
 					"-b use bicubic picture resize (slow but smooth)\n"
@@ -2685,11 +2685,7 @@ int main(int argc, char **argv)
 			if (!quiet)
 				fprintf(stderr, "Resizing OSD to %d x %d ...\n", xres, yres);
 
-			fprintf(stderr, "before resize\n");
 			resize(osd, output, xres_o, yres_o, xres, yres, 4);
-			fprintf(stderr, "after resize\n");  // kommt das?
-
-			//resize(osd, output, xres_o, yres_o, xres, yres, 4);
 			memcpy(osd, output, xres * yres * 4);
 		}
 
@@ -2758,7 +2754,7 @@ post_merge:
 			ofs=(yres_neu-yres)>>1;
 			memmove(output+ofs*xres*output_bytes,output,xres*yres*output_bytes);
 			memset(output,0,ofs*xres*output_bytes);
-			memset(output+ofs*xres*3+xres*yres*output_bytes,0,ofs*xres*output_bytes);
+			memset(output+(ofs+yres)*xres*output_bytes,0,(yres_neu-yres-ofs)*xres*output_bytes);
 		}
 		yres=yres_neu;
 	}
@@ -2784,11 +2780,15 @@ post_merge:
 		// write bmp
 		unsigned char hdr[14 + 40];
 		int i = 0;
+		// every bmp row is padded to a multiple of 4 bytes
+		static const unsigned char padding[3] = {0, 0, 0};
+		const int row_bytes = xres * output_bytes;
+		const int row_padding = (4 - (row_bytes & 3)) & 3;
 #define PUT32(x) hdr[i++] = ((x)&0xFF); hdr[i++] = (((x)>>8)&0xFF); hdr[i++] = (((x)>>16)&0xFF); hdr[i++] = (((x)>>24)&0xFF);
 #define PUT16(x) hdr[i++] = ((x)&0xFF); hdr[i++] = (((x)>>8)&0xFF);
 #define PUT8(x) hdr[i++] = ((x)&0xFF);
 		PUT8('B'); PUT8('M');
-		PUT32((((xres * yres) * 3 + 3) &~ 3) + 14 + 40);
+		PUT32((row_bytes + row_padding) * yres + 14 + 40);
 		PUT16(0); PUT16(0); PUT32(14 + 40);
 		PUT32(40); PUT32(xres); PUT32(yres);
 		PUT16(1);
@@ -2801,7 +2801,11 @@ post_merge:
 
 		int y;
 		for (y=yres-1; y>=0 ; y-=1)
-			fwrite(output+(y*xres*output_bytes),xres*output_bytes,1,fd2);
+		{
+			fwrite(output+(y*row_bytes),row_bytes,1,fd2);
+			if (row_padding)
+				fwrite(padding,row_padding,1,fd2);
+		}
 	}
 	else if (use_png)
 	{
@@ -2812,6 +2816,11 @@ post_merge:
 
 		png_ptr = png_create_write_struct(PNG_LIBPNG_VER_STRING, (png_voidp)NULL, (png_error_ptr)NULL, (png_error_ptr)NULL);
 		info_ptr = png_create_info_struct(png_ptr);
+		if (!png_ptr || !info_ptr || setjmp(png_jmpbuf(png_ptr)))
+		{
+			fprintf(stderr, "Failed to write the png picture\n");
+			return 1;
+		}
 		png_init_io(png_ptr, fd2);
 
 		row_pointers=(png_bytep*)malloc(sizeof(png_bytep)*yres);
@@ -2870,9 +2879,12 @@ post_merge:
 				{
 					const int xs = x * 4;
 					const int xd = x * 3;
+					// source and destination overlap in the first two pixels
+					const unsigned char blue = scanline[xs + 0];
+					const unsigned char green = scanline[xs + 1];
 					scanline[xd + 0] = scanline[xs + 2];
-					scanline[xd + 1] = scanline[xs + 1];
-					scanline[xd + 2] = scanline[xs + 0];
+					scanline[xd + 1] = green;
+					scanline[xd + 2] = blue;
 				}
 			}
 		}
@@ -2901,8 +2913,15 @@ post_merge:
 		jpeg_destroy_compress(&cinfo);
 	}
 
-	if (filename)
-		fclose(fd2);
+	// a full drive often shows up only when the buffers are written
+	int write_failed = ferror(fd2);
+	if (filename ? fclose(fd2) : fflush(fd2))
+		write_failed = 1;
+	if (write_failed)
+	{
+		fprintf(stderr, "Failed to write '%s'\n", filename ? filename : "<stdout>");
+		return 1;
+	}
 
 	// Thats all folks
 	if (!quiet)
@@ -6086,6 +6105,13 @@ void fast_resize(const unsigned char *source, unsigned char *dest, int xsource, 
     }
 }
 
+// x / 255, rounded; exact for 0 to 255 * 255
+static inline int div255(int x)
+{
+	x += 128;
+	return (x + (x >> 8)) >> 8;
+}
+
 // combining pixmaps by using an alphamap
 void combine(unsigned char *output, const unsigned char *video, const unsigned char *osd, int vleft, int vtop, int vwidth, int vheight, int xres, int yres)
 {
@@ -6100,9 +6126,9 @@ void combine(unsigned char *output, const unsigned char *video, const unsigned c
 		for (x = 0; x < xres; x++)
 		{
 			const int apos=pos1+3;
-			output[vpos1++] =  (( osd[pos1++] * osd[apos] ) ) >>8;
-			output[vpos1++] =  (( osd[pos1++] * osd[apos] ) ) >>8;
-			output[vpos1++] =  (( osd[pos1++] * osd[apos] ) ) >>8;
+			output[vpos1++] = div255(osd[pos1++] * osd[apos]);
+			output[vpos1++] = div255(osd[pos1++] * osd[apos]);
+			output[vpos1++] = div255(osd[pos1++] * osd[apos]);
 			pos1++; // skip alpha byte
 		}
 	}
@@ -6115,9 +6141,9 @@ void combine(unsigned char *output, const unsigned char *video, const unsigned c
 		for (x = 0; x < vleft; x++)
 		{
 			int apos=pos1+3;
-			output[vpos1++] =  (( osd[pos1++] * osd[apos] ) ) >>8;
-			output[vpos1++] =  (( osd[pos1++] * osd[apos] ) ) >>8;
-			output[vpos1++] =  (( osd[pos1++] * osd[apos] ) ) >>8;
+			output[vpos1++] = div255(osd[pos1++] * osd[apos]);
+			output[vpos1++] = div255(osd[pos1++] * osd[apos]);
+			output[vpos1++] = div255(osd[pos1++] * osd[apos]);
 			pos1++; // skip alpha byte
 		}
 		for (x = vleft; x < vright; x++)
@@ -6125,17 +6151,17 @@ void combine(unsigned char *output, const unsigned char *video, const unsigned c
 			int apos=pos1+3;
 			int a2 = 0xFF - osd[apos];
 			int pixel = ((y - vtop) * vwidth + (x - vleft)) * 3;
-			output[vpos1++] =  ( ( video[pixel + 0] * a2 ) + ( osd[pos1++] * osd[apos] ) ) >>8;
-			output[vpos1++] =  ( ( video[pixel + 1] * a2 ) + ( osd[pos1++] * osd[apos] ) ) >>8;
-			output[vpos1++] =  ( ( video[pixel + 2] * a2 ) + ( osd[pos1++] * osd[apos] ) ) >>8;
+			output[vpos1++] = div255(video[pixel + 0] * a2 + osd[pos1++] * osd[apos]);
+			output[vpos1++] = div255(video[pixel + 1] * a2 + osd[pos1++] * osd[apos]);
+			output[vpos1++] = div255(video[pixel + 2] * a2 + osd[pos1++] * osd[apos]);
 			pos1++; // skip alpha byte
 		}
 		for (x = vright; x < xres; x++)
 		{
 			int apos=pos1+3;
-			output[vpos1++] =  (( osd[pos1++] * osd[apos] ) ) >>8;
-			output[vpos1++] =  (( osd[pos1++] * osd[apos] ) ) >>8;
-			output[vpos1++] =  (( osd[pos1++] * osd[apos] ) ) >>8;
+			output[vpos1++] = div255(osd[pos1++] * osd[apos]);
+			output[vpos1++] = div255(osd[pos1++] * osd[apos]);
+			output[vpos1++] = div255(osd[pos1++] * osd[apos]);
 			pos1++; // skip alpha byte
 		}
 	}
@@ -6147,9 +6173,9 @@ void combine(unsigned char *output, const unsigned char *video, const unsigned c
 		for (x = 0; x < xres; x++)
 		{
 			int apos=pos1+3;
-			output[vpos1++] =  (( osd[pos1++] * osd[apos] ) ) >>8;
-			output[vpos1++] =  (( osd[pos1++] * osd[apos] ) ) >>8;
-			output[vpos1++] =  (( osd[pos1++] * osd[apos] ) ) >>8;
+			output[vpos1++] = div255(osd[pos1++] * osd[apos]);
+			output[vpos1++] = div255(osd[pos1++] * osd[apos]);
+			output[vpos1++] = div255(osd[pos1++] * osd[apos]);
 			pos1++; // skip alpha byte
 		}
 	}

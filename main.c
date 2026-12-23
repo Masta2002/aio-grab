@@ -2802,6 +2802,11 @@ post_merge:
 
 		png_ptr = png_create_write_struct(PNG_LIBPNG_VER_STRING, (png_voidp)NULL, (png_error_ptr)NULL, (png_error_ptr)NULL);
 		info_ptr = png_create_info_struct(png_ptr);
+		if (!png_ptr || !info_ptr || setjmp(png_jmpbuf(png_ptr)))
+		{
+			fprintf(stderr, "Failed to write the png picture\n");
+			return 1;
+		}
 		png_init_io(png_ptr, fd2);
 
 		row_pointers=(png_bytep*)malloc(sizeof(png_bytep)*yres);
@@ -2883,8 +2888,15 @@ post_merge:
 		jpeg_destroy_compress(&cinfo);
 	}
 
-	if (filename)
-		fclose(fd2);
+	// a full drive often shows up only when the buffers are written
+	int write_failed = ferror(fd2);
+	if (filename ? fclose(fd2) : fflush(fd2))
+		write_failed = 1;
+	if (write_failed)
+	{
+		fprintf(stderr, "Failed to write '%s'\n", filename ? filename : "<stdout>");
+		return 1;
+	}
 
 	// Thats all folks
 	if (!quiet)

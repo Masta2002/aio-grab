@@ -171,6 +171,7 @@ static const int yuv2rgbtable_bv[256] = {
 void getvideo_hisi(unsigned char *video, int *xres, int *yres);
 static int hisi_uses_chip_backend(void);
 static int hisi_uses_composited_snapshot(void);
+static int grab_get_fb_size(int *w, int *h);
 void getvideo(unsigned char *video, int *xres, int *yres);
 static void getvideo_gtx(unsigned char *video, int *xres, int *yres);
 static void getvideo_dreamvideo(unsigned char *video, int *xres, int *yres);
@@ -204,6 +205,14 @@ static int stb_supports_uhd_grab_buffers(void)
 static int e2egl_capture_available(void)
 {
 	return access(E2EGL_CAPTURE_SOCKET, F_OK) == 0;
+}
+
+/* pixels the video, OSD and output buffers of main() have room for */
+static size_t grab_buffer_pixels = 1920U * 1080U;
+
+static int grab_fits_buffers(size_t width, size_t height)
+{
+	return width && height && width <= grab_buffer_pixels / height;
 }
 
 static int chr_luma_stride = 0x40;
@@ -250,6 +259,9 @@ struct videograbber_vframe_t {
 
 int zoomWidth(int width, int height, int aspect)
 {
+	if (width <= 0 || aspect <= 0)
+		return width;
+
 	int calculatedAspect = 256 * height / width;
 
 	if (aspect == calculatedAspect)
@@ -262,19 +274,18 @@ int zoomWidth(int width, int height, int aspect)
 int readIntFromFile(const char *path, int base, int *out)
 {
 	FILE *file = fopen(path, "r");
+	int count = 0;
 	if (!file)
 		return -1;
 
 	if (base == 10)
-		fscanf(file, "%d", out);
+		count = fscanf(file, "%d", out);
 	else if (base == 16)
-		fscanf(file, "%x", out);
-	else
-		return -1;
+		count = fscanf(file, "%x", (unsigned int *)out);
 
 	fclose(file);
 
-	return 0;
+	return count == 1 ? 0 : -1;
 }
 
 
@@ -314,6 +325,8 @@ static inline void clamp_rect(int *L,int *T,int *W,int *H,int outW,int outH)
 {
     if (*L < 0) *L = 0;
     if (*T < 0) *T = 0;
+    if (*L > outW - 1) *L = outW - 1;
+    if (*T > outH - 1) *T = outH - 1;
     if (*L + *W > outW) *W = outW - *L;
     if (*T + *H > outH) *H = outH - *T;
     if (*W < 1) *W = 1;
@@ -1204,7 +1217,7 @@ static int getvideo_amlvideo2(unsigned char *video, int *xres, int *yres, unsign
 	}
 	w &= ~1;
 	h &= ~1;
-	if (w <= 0 || h <= 0)
+	if (w <= 0 || h <= 0 || !grab_fits_buffers(w, h))
 		return -1;
 
 	fmt_w0 = cap_w;
@@ -2319,7 +2332,7 @@ int main(int argc, char **argv)
 				width=atoi(optarg);
 				{
 					int max_resize_width = (stb_supports_uhd_grab_buffers() || e2egl_capture_available()) ? 3840 : 1920;
-					if (width > max_resize_width)
+					if (width < 0 || width > max_resize_width)
 					{
 						fprintf(stderr, "Error: -r (size) is limited to %d pixels!\n", max_resize_width);
 						return 1;
@@ -2401,6 +2414,14 @@ int main(int argc, char **argv)
 		mallocsize = E2EGL_CAPTURE_MAX_PIXELS;
 	else if (stb_type == VULCAN || stb_type == PALLAS)
 		mallocsize = 720U * 576U;
+
+	// a framebuffer larger than that, e.g. a 2560x1440 skin without e2egl
+	int fb_w = 0, fb_h = 0;
+	if (grab_get_fb_size(&fb_w, &fb_h) == 0 && fb_w > 0 && fb_h > 0 &&
+	    fb_w <= (int)E2EGL_CAPTURE_MAX_WIDTH && fb_h <= (int)E2EGL_CAPTURE_MAX_HEIGHT &&
+	    (size_t)fb_w * (size_t)fb_h > mallocsize)
+		mallocsize = (size_t)fb_w * (size_t)fb_h;
+	grab_buffer_pixels = mallocsize;
 
 	video = (unsigned char *)malloc(mallocsize * 3U);
 	osd = (unsigned char *)malloc(mallocsize * 4U);
@@ -2514,6 +2535,22 @@ int main(int argc, char **argv)
 		}
 		fprintf(stderr, "Video grab failed or returned empty frame; falling back to OSD-only screenshot\n");
 		osd_only = 1;
+		if (hisi_composited_all)
+		{
+			// the OSD was left to the snapshot that failed, get it now
+			hisi_composited_all = 0;
+			getosd(osd,&xres_o,&yres_o);
+			if (xres_o <= 0 || yres_o <= 0)
+			{
+				fprintf(stderr, "OSD grab failed or returned empty frame; not writing a fake 0x0 image\n");
+				free(video);
+				free(osd);
+				free(output);
+				if (hisi_lib_msp)    dlclose(hisi_lib_msp);
+				if (hisi_lib_common) dlclose(hisi_lib_common);
+				return 1;
+			}
+		}
 	}
 
 	if (osd_only)
@@ -2531,19 +2568,11 @@ int main(int argc, char **argv)
 
 	if (hisi_composited_all || aml_composited_all)
 	{
-		if (xres_v <= 0 || yres_v <= 0)
-		{
-			fprintf(stderr, "HiSi 3798: composed snapshot failed, empty video frame\n");
-			xres = 0;
-			yres = 0;
-		}
-		else
-		{
-			xres = xres_v;
-			yres = yres_v;
-			memcpy(output, video, (size_t)xres * (size_t)yres * 3U);
-			output_bytes = 3;
-		}
+		// an empty picture went the OSD-only way above
+		xres = xres_v;
+		yres = yres_v;
+		memcpy(output, video, (size_t)xres * (size_t)yres * 3U);
+		output_bytes = 3;
 		dst_left   = 0;
 		dst_top    = 0;
 		dst_width  = xres;
@@ -2667,6 +2696,8 @@ int main(int argc, char **argv)
 				dst_height = (int)((long long)dst_height * yres / 576);
 				dst_left   = (int)((long long)dst_left   * xres / 720);
 				dst_width  = (int)((long long)dst_width  * xres / 720);
+				/* a window that is partly off the screen */
+				clamp_rect(&dst_left, &dst_top, &dst_width, &dst_height, xres, yres);
 			}
 		}
 		else
@@ -2725,8 +2756,34 @@ post_merge:
 	{
 		if (!quiet)
 			fprintf(stderr, "Resizing Screenshot to %d x %d ...\n",width,yres*width/xres);
-		resize(output,osd,xres,yres,width,(yres*width/xres),output_bytes);
-		yres=yres*width/xres;
+		int height = yres*width/xres;
+		if (height < 1)
+			height = 1;
+
+		// a 4:3 or 5:4 picture gets higher than the buffers, -l adds bars
+		size_t rows = width * 0.8 + 1;
+		if (rows < (size_t)height)
+			rows = height;
+		size_t size = (size_t)width * rows * 4U;
+		if (size < (size_t)xres * (size_t)yres * 4U)
+			size = (size_t)xres * (size_t)yres * 4U;
+		unsigned char *new_output = (unsigned char *)realloc(output, size);
+		if (new_output)
+			output = new_output;
+		unsigned char *new_osd = (unsigned char *)realloc(osd, size);
+		if (new_osd)
+			osd = new_osd;
+		if (!new_output || !new_osd)
+		{
+			fprintf(stderr, "Out of memory while resizing\n");
+			free(video);
+			free(osd);
+			free(output);
+			return 1;
+		}
+
+		resize(output,osd,xres,yres,width,height,output_bytes);
+		yres=height;
 		xres=width;
 		memcpy(output,osd,xres*yres*output_bytes);
 	}
@@ -2769,6 +2826,9 @@ post_merge:
 		if (!fd2)
 		{
 			fprintf(stderr, "Failed to open '%s' for output\n", filename);
+			free(video);
+			free(osd);
+			free(output);
 			return 1;
 		}
 	}
@@ -3316,7 +3376,8 @@ static int hisi_uses_composited_snapshot(void)
 	return stb_type == HISI_3798MV200 || stb_type == HISI_3798MV300;
 }
 
-static int hisi_get_fb_size(int *w, int *h)
+/* size of the framebuffer getosd() reads */
+static int grab_get_fb_size(int *w, int *h)
 {
 	int fd;
 	struct fb_var_screeninfo var;
@@ -3324,9 +3385,9 @@ static int hisi_get_fb_size(int *w, int *h)
 		return -1;
 	*w = 0;
 	*h = 0;
-	fd = open("/dev/fb0", O_RDONLY);
+	fd = open(stb_type == WETEK ? "/dev/fb/2" : "/dev/fb/0", O_RDONLY);
 	if (fd < 0)
-		fd = open("/dev/fb/0", O_RDONLY);
+		fd = open(stb_type == WETEK ? "/dev/fb2" : "/dev/fb0", O_RDONLY);
 	if (fd < 0)
 		return -1;
 	memset(&var, 0, sizeof(var));
@@ -3423,7 +3484,7 @@ static void getvideo_hisi_snapshot(unsigned char *video, int *xres, int *yres)
 		goto cleanup_sys;
 	}
 
-	if (!pFrame->u32Width || !pFrame->u32Height ||
+	if (!grab_fits_buffers(pFrame->u32Width, pFrame->u32Height) ||
 		!pFrame->u32YPhyAddr || !pFrame->u32CPhyAddr) {
 		fprintf(stderr, "getvideo_hisi: invalid frame info\n");
 		goto cleanup_snapshot;
@@ -3696,7 +3757,7 @@ static int getvideo_hisi_3716mv410_procfs(unsigned char *video, int *xres, int *
 		usleep(50000);
 	}
 
-	if (!w || !h || need <= 0 || !capfile[0]) {
+	if (!w || !h || need <= 0 || !capfile[0] || !grab_fits_buffers(w, h)) {
 		fprintf(stderr, "getvideo_hisi_3716mv410: no usable capture file in %s\n", HISI_410_CAPTURE_DIR);
 		goto out;
 	}
@@ -3849,7 +3910,7 @@ static void getvideo_hisi_3716vo(unsigned char *video, int *xres, int *yres)
 		goto cleanup_capture;
 	}
 
-	if (hisi_get_fb_size(&out_w, &out_h) < 0 || out_w <= 0 || out_h <= 0) {
+	if (grab_get_fb_size(&out_w, &out_h) < 0 || out_w <= 0 || out_h <= 0) {
 		out_w = (int)capW;
 		out_h = (int)capH;
 	}
@@ -4020,13 +4081,19 @@ void getvideo_hisi(unsigned char *video, int *xres, int *yres)
 void getvideo2(unsigned char *video, int *xres, int *yres)
 {
 	char buf[256];
-	sprintf(buf, "/dev/dvb/adapter0/video%d", video_dev);
+	snprintf(buf, sizeof(buf), "/dev/dvb/adapter0/video%d", video_dev);
 	int fd_video = open(buf, O_RDONLY);
 	if (fd_video < 0) {
 		fprintf(stderr, "could not open %s\n", buf);
 		return;
 	}
 	ssize_t r = read(fd_video, video, 1920 * 1080 * 3);
+	if (r < 0)
+	{
+		fprintf(stderr, "could not read %s: %s\n", buf, strerror(errno));
+		close(fd_video);
+		return;
+	}
 	close(fd_video);
 	*xres = 1920;
 	*yres = 1080;
@@ -4305,6 +4372,9 @@ static void getvideo_dreamvideo(unsigned char *video, int *xres, int *yres)
 	w = (cw >> shift) & ~1;
 	h = (ch >> shift) & ~1;
 	swap = f.fourcc == DRM_FOURCC_NV21;
+	/* e.g. 4096x2160 is still wider than Full HD */
+	if (w <= 0 || h <= 0 || !grab_fits_buffers(w, h))
+		goto out;
 
 	for (i = 0; i < n; i++) {
 		struct dma_buf_sync sync = { DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ };
@@ -4382,6 +4452,7 @@ void getvideo(unsigned char *video, int *xres, int *yres)
 	int t;
 	int res = 0;
 	int stride = 0;
+	const size_t max_video_pixels = stb_supports_uhd_grab_buffers() ? 3840U * 2160U : 1920U * 1080U;
 	FILE *fp;
 	char buf[256];
 
@@ -4433,15 +4504,21 @@ void getvideo(unsigned char *video, int *xres, int *yres)
 		munmap((void*)data, 100);
 
 		fp=fopen("/proc/stb/vmpeg/0/yres","r");
-		while (fgets(buf,sizeof(buf),fp))
-			sscanf(buf,"%x",&res);
-		fclose(fp);
+		if (fp)
+		{
+			while (fgets(buf,sizeof(buf),fp))
+				sscanf(buf,"%x",&res);
+			fclose(fp);
+		}
 
 		if (!adr || !adr2)
 		{
-			*xres = stride;
-			*yres = res;
-			memset(video, 0, *xres * *yres * 3);
+			if (stride > 0 && res > 0 && (size_t)stride <= max_video_pixels / (size_t)res)
+			{
+				*xres = stride;
+				*yres = res;
+				memset(video, 0, (size_t)stride * (size_t)res * 3U);
+			}
 			return;
 		}
 
@@ -4450,6 +4527,13 @@ void getvideo(unsigned char *video, int *xres, int *yres)
 
 		luma = (unsigned char *)malloc(stride*(ofs));
 		chroma = (unsigned char *)malloc(stride * ofs2);
+		if (!luma || !chroma)
+		{
+			fprintf(stderr, "getvideo: no memory for %d x %d\n", stride, (int)ofs);
+			free(luma);
+			free(chroma);
+			return;
+		}
 
 		int memory_tmp_size = 0;
 		// grabbing luma & chroma plane from the decoder memory
@@ -4462,6 +4546,8 @@ void getvideo(unsigned char *video, int *xres, int *yres)
 			if (grab_brcm7439_copy_planes(mem_fd, (size_t)row_bytes * ofs, (size_t)row_bytes * ofs2, &memory_tmp, &chroma_copy) < 0)
 			{
 				fprintf(stderr, "Mainmemory: <Memmapping failed 2>\n");
+				free(luma);
+				free(chroma);
 				return;
 			}
 			grab_brcm7439_unstripe(memory_tmp, row_bytes, ofs, tenbit, luma, stride);
@@ -4477,6 +4563,8 @@ void getvideo(unsigned char *video, int *xres, int *yres)
 			if((memory_tmp = (unsigned char*)mmap(0, memory_tmp_size, PROT_READ, MAP_SHARED, mem_fd, adr)) == MAP_FAILED)
 			{
 				fprintf(stderr, "Mainmemory: <Memmapping failed 2>\n");
+				free(luma);
+				free(chroma);
 				return;
 			}
 
@@ -4491,18 +4579,25 @@ void getvideo(unsigned char *video, int *xres, int *yres)
 			if (tmp_size > 2 * DMA_BLOCKSIZE)
 			{
 				fprintf(stderr, "Got invalid stride value from the decoder: %d\n", stride);
+				free(luma);
+				free(chroma);
 				return;
 			}
 			memory_tmp_size = DMA_BLOCKSIZE + 0x1000;
 			if ((memory_tmp = (unsigned char*)mmap(0, memory_tmp_size, PROT_READ|PROT_WRITE, MAP_SHARED, mem_fd, SPARE_RAM)) == MAP_FAILED)
 			{
 				fprintf(stderr, "Mainmemory: <Memmapping failed 3>\n");
+				free(luma);
+				free(chroma);
 				return;
 			}
 			volatile unsigned long *mem_dma;
 			if ((mem_dma = (volatile unsigned long*)mmap(0, 0x1000, PROT_READ|PROT_WRITE, MAP_SHARED, mem_fd, mem2memdma_register)) == MAP_FAILED)
 			{
 				fprintf(stderr, "Mainmemory: <Memmapping failed 4>\n");
+				munmap(memory_tmp, memory_tmp_size);
+				free(luma);
+				free(chroma);
 				return;
 			}
 
@@ -4834,7 +4929,11 @@ void getvideo(unsigned char *video, int *xres, int *yres)
 			SWAP(p[1], p[2]);
 		}
 planes_ready:
-		;
+		// the picture has no more lines than the planes that were read
+		if (res > ofs)
+			res = ofs;
+		if (res > ofs2 * 2)
+			res = ofs2 * 2;
 	}
 	else if (stb_type == DMNEW)
 	{
@@ -4902,7 +5001,8 @@ planes_ready:
 		const size_t source_stride = (size_t)vf.stride[0];
 		mapLength = source_stride * (size_t)vf.height[0];
 
-		if (vf.width[0] <= 0 || vf.height[0] <= 0 || source_stride < packed_stride || mapLength == 0)
+		if (vf.width[0] <= 0 || vf.height[0] <= 0 || source_stride < packed_stride || mapLength == 0 ||
+		    !grab_fits_buffers(vf.width[0], vf.height[0]))
 		{
 			fprintf(stderr,
 				"getvideo: invalid frame geometry width=%d height=%d stride=%d packed_stride=%zu\n",
@@ -4969,7 +5069,8 @@ dmerr:
 			fclose(fp);
 		}
 
-		if((stride == 0) || (res == 0)) return;
+		if (stride <= 0 || res <= 0 || !grab_fits_buffers(stride, res))
+			return;
 
 		fd = open("/dev/amvideocap0", O_RDWR);
 		if (fd < 0)
@@ -5003,7 +5104,7 @@ dmerr:
 	  unsigned char  *pchroma;
 
 	   fd = open("/dev/frameyuv",O_RDWR);
-	   if(!fd) {
+	   if(fd < 0) {
 		perror("/dev/frameyuv");
 		return;
 	   }
@@ -5530,6 +5631,7 @@ dmerr:
 		if (fd_video < 0)
 		{
 			fprintf(stderr, "could not open /dev/video");
+			free(memory_tmp);
 			return;
 		}
 
@@ -5537,6 +5639,7 @@ dmerr:
 		if (r < 16)
 		{
 			fprintf(stderr, "read failed\n");
+			free(memory_tmp);
 			close(fd_video);
 			return;
 		}
@@ -5545,6 +5648,15 @@ dmerr:
 		int *size = (int*)memory_tmp;
 		stride = size[0];
 		res = size[1];
+
+		// luma and chroma have to be inside the buffer that was read
+		if (stride <= 0 || res <= 0 || stride > 720 * 576 / res)
+		{
+			fprintf(stderr, "invalid picture size %d x %d\n", stride, res);
+			free(memory_tmp);
+			close(mem_fd);
+			return;
+		}
 
 		luma = (unsigned char *)malloc(stride * res);
 		chroma = (unsigned char *)malloc(stride * res);
@@ -5557,7 +5669,6 @@ dmerr:
 
 	close(mem_fd);
 
-	const size_t max_video_pixels = stb_supports_uhd_grab_buffers() ? 3840U * 2160U : 1920U * 1080U;
 	if (stride <= 0 || res <= 0 ||
 	    (size_t)stride > max_video_pixels / (size_t)res)
 	{
@@ -5581,7 +5692,7 @@ dmerr:
 		int pos = y * stride * 2;
 		const unsigned char* chroma_p = chroma + (y * stride);
 
-		for (x=stride; x != 0; x-=2)
+		for (x=stride; x > 1; x-=2) // an odd width never reached 0
 		{
 			int U = *chroma_p++;
 			int V = *chroma_p++;
@@ -5718,7 +5829,7 @@ static int getosd_e2egl(unsigned char *osd, int *xres, int *yres)
 
 	const size_t row_bytes = width * 4U;
 	if (height > ((size_t)-1) / row_bytes ||
-	    width * height > max_pixels ||
+	    width * height > max_pixels || !grab_fits_buffers(width, height) ||
 	    stride < row_bytes || stride > 32768U)
 	{
 		if (!quiet)
@@ -5875,7 +5986,15 @@ void getosd(unsigned char *osd, int *xres, int *yres)
 		return;
 	}
 
-	unsigned char *fb_page = lfb + fb_offset;
+	if (!grab_fits_buffers(var_screeninfo.xres, var_screeninfo.yres))
+	{
+		fprintf(stderr, "Framebuffer: %u x %u is too large\n", var_screeninfo.xres, var_screeninfo.yres);
+		munmap(lfb, fix_screeninfo.smem_len);
+		close(fb);
+		return;
+	}
+
+	const unsigned char *fb_page = lfb + fb_offset;
 
 	if ( var_screeninfo.bits_per_pixel == 32 )
 	{
@@ -6053,7 +6172,7 @@ void smooth_resize(const unsigned char *source, unsigned char *dest, int xsource
 		const unsigned int sy1=(fy*y)>>16; //floor()
 		// last y source pixel for calculating destination pixel
 		unsigned int sy2=sy1+(fy>>16);
-		if (fy & 0x7FFF) //ceil()
+		if ((fy & 0x7FFF) || sy2 == sy1) //ceil(), at least one line
 			sy2++;
 
 		int x;

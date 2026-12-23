@@ -103,6 +103,16 @@ Feel free to use the code for your own projects. See LICENSE file for details.
 
 #endif
 
+// marks a switch case that continues with the next one on purpose
+#if defined(__has_attribute)
+#if __has_attribute(fallthrough)
+#define FALLTHROUGH __attribute__((fallthrough))
+#endif
+#endif
+#ifndef FALLTHROUGH
+#define FALLTHROUGH do {} while (0)
+#endif
+
 #define CLAMP(x)    ((x < 0) ? 0 : ((x > 255) ? 255 : x))
 #define SWAP(x,y)	{ x ^= y; y ^= x; x ^= y; }
 
@@ -4288,12 +4298,15 @@ void getvideo(unsigned char *video, int *xres, int *yres)
 							case 0x61 ... 0x80:
 								memcpy(luma + dat1 + 0x60, memory_tmp+pageoffset + t + 0x40, cp);
 								cp = 0x20;
+								FALLTHROUGH;
 							case 0x41 ... 0x60:
 								memcpy(luma + dat1 + 0x40, memory_tmp+pageoffset + t + 0x60, cp);
 								cp = 0x20;
+								FALLTHROUGH;
 							case 0x21 ... 0x40:
 								memcpy(luma + dat1 + 0x20, memory_tmp+pageoffset + t + 0x00, cp);
 								cp = 0x20;
+								FALLTHROUGH;
 							default:
 								memcpy(luma + dat1 + 0x00, memory_tmp+pageoffset + t + 0x20, cp);
 						}
@@ -4313,24 +4326,31 @@ void getvideo(unsigned char *video, int *xres, int *yres)
 							case 0xe1 ... 0x100:
 								memcpy(luma + dat1 + 0xe0, memory_tmp+pageoffset + t + 0xc0, cp);
 								cp = 0x20;
+								FALLTHROUGH;
 							case 0xc1 ... 0xe0:
 								memcpy(luma + dat1 + 0xc0, memory_tmp+pageoffset + t + 0xe0, cp);
 								cp = 0x20;
+								FALLTHROUGH;
 							case 0xa1 ... 0xc0:
 								memcpy(luma + dat1 + 0xa0, memory_tmp+pageoffset + t + 0x80, cp);
 								cp = 0x20;
+								FALLTHROUGH;
 							case 0x81 ... 0xa0:
 								memcpy(luma + dat1 + 0x80, memory_tmp+pageoffset + t + 0xa0, cp);
 								cp = 0x20;
+								FALLTHROUGH;
 							case 0x61 ... 0x80:
 								memcpy(luma + dat1 + 0x60, memory_tmp+pageoffset + t + 0x40, cp);
 								cp = 0x20;
+								FALLTHROUGH;
 							case 0x41 ... 0x60:
 								memcpy(luma + dat1 + 0x40, memory_tmp+pageoffset + t + 0x60, cp);
 								cp = 0x20;
+								FALLTHROUGH;
 							case 0x21 ... 0x40:
 								memcpy(luma + dat1 + 0x20, memory_tmp+pageoffset + t + 0x00, cp);
 								cp = 0x20;
+								FALLTHROUGH;
 							default:
 								memcpy(luma + dat1 + 0x00, memory_tmp+pageoffset + t + 0x20, cp);
 						}
@@ -4350,25 +4370,31 @@ void getvideo(unsigned char *video, int *xres, int *yres)
 							case 0xe1 ... 0x100:
 								memcpy(luma + dat1 + 0xe0, memory_tmp+pageoffset + t + 0xc0, cp);
 								cp = 0x20;
+								FALLTHROUGH;
 							case 0xc1 ... 0xe0:
 								memcpy(luma + dat1 + 0xc0, memory_tmp+pageoffset + t + 0xe0, cp);
 								cp = 0x20;
+								FALLTHROUGH;
 							case 0xa1 ... 0xc0:
 								memcpy(luma + dat1 + 0xa0, memory_tmp+pageoffset + t + 0x80, cp);
 								cp = 0x20;
+								FALLTHROUGH;
 							case 0x81 ... 0xa0:
 								memcpy(luma + dat1 + 0x80, memory_tmp+pageoffset + t + 0xa0, cp);
 								cp = 0x20;
-
+								FALLTHROUGH;
 							case 0x61 ... 0x80:
 								memcpy(luma + dat1 + 0x60, memory_tmp+pageoffset + t + 0x40, cp);
 								cp = 0x20;
+								FALLTHROUGH;
 							case 0x41 ... 0x60:
 								memcpy(luma + dat1 + 0x40, memory_tmp+pageoffset + t + 0x60, cp);
 								cp = 0x20;
+								FALLTHROUGH;
 							case 0x21 ... 0x40:
 								memcpy(luma + dat1 + 0x20, memory_tmp+pageoffset + t + 0x00, cp);
 								cp = 0x20;
+								FALLTHROUGH;
 							default:
 								memcpy(luma + dat1 + 0x00, memory_tmp+pageoffset + t + 0x20, cp);
 						}
@@ -4422,12 +4448,15 @@ void getvideo(unsigned char *video, int *xres, int *yres)
 							case 0x61 ... 0x80:
 								memcpy(chroma + dat1 + 0x60,memory_tmp+pageoffset+offset + t2 + 0x40, cp);
 								cp = 0x20;
+								FALLTHROUGH;
 							case 0x41 ... 0x60:
 								memcpy(chroma + dat1 + 0x40, memory_tmp+pageoffset+offset + t2 + 0x60, cp);
 								cp = 0x20;
+								FALLTHROUGH;
 							case 0x21 ... 0x40:
 								memcpy(chroma + dat1 + 0x20, memory_tmp+pageoffset+offset + t2 + 0x00, cp);
 								cp = 0x20;
+								FALLTHROUGH;
 							default:
 								memcpy(chroma + dat1 + 0x00, memory_tmp+pageoffset+offset + t2 + 0x20, cp);
 						}
@@ -4447,24 +4476,31 @@ void getvideo(unsigned char *video, int *xres, int *yres)
 							case 0xe1 ... 0x100:
 								memcpy(chroma + dat1 + 0xe0,memory_tmp+pageoffset+offset + t2 + 0xc0, cp);
 								cp = 0x20;
+								FALLTHROUGH;
 							case 0xc1 ... 0xe0:
 								memcpy(chroma + dat1 + 0xc0,memory_tmp+pageoffset+offset + t2 + 0xe0, cp);
 								cp = 0x20;
+								FALLTHROUGH;
 							case 0xa1 ... 0xc0:
 								memcpy(chroma + dat1 + 0xa0,memory_tmp+pageoffset+offset + t2 + 0x80, cp);
 								cp = 0x20;
+								FALLTHROUGH;
 							case 0x81 ... 0xa0:
 								memcpy(chroma + dat1 + 0x80,memory_tmp+pageoffset+offset + t2 + 0xa0, cp);
 								cp = 0x20;
+								FALLTHROUGH;
 							case 0x61 ... 0x80:
 								memcpy(chroma + dat1 + 0x60,memory_tmp+pageoffset+offset + t2 + 0x40, cp);
 								cp = 0x20;
+								FALLTHROUGH;
 							case 0x41 ... 0x60:
 								memcpy(chroma + dat1 + 0x40, memory_tmp+pageoffset+offset + t2 + 0x60, cp);
 								cp = 0x20;
+								FALLTHROUGH;
 							case 0x21 ... 0x40:
 								memcpy(chroma + dat1 + 0x20, memory_tmp+pageoffset+offset + t2 + 0x00, cp);
 								cp = 0x20;
+								FALLTHROUGH;
 							default:
 								memcpy(chroma + dat1 + 0x00, memory_tmp+pageoffset+offset + t2 + 0x20, cp);
 						}
@@ -4484,25 +4520,31 @@ void getvideo(unsigned char *video, int *xres, int *yres)
 							case 0xe1 ... 0x100:
 								memcpy(chroma + dat1 + 0xe0,memory_tmp+pageoffset+offset + t2 + 0xc0, cp);
 								cp = 0x20;
+								FALLTHROUGH;
 							case 0xc1 ... 0xe0:
 								memcpy(chroma + dat1 + 0xc0,memory_tmp+pageoffset+offset + t2 + 0xe0, cp);
 								cp = 0x20;
+								FALLTHROUGH;
 							case 0xa1 ... 0xc0:
 								memcpy(chroma + dat1 + 0xa0,memory_tmp+pageoffset+offset + t2 + 0x80, cp);
 								cp = 0x20;
+								FALLTHROUGH;
 							case 0x81 ... 0xa0:
 								memcpy(chroma + dat1 + 0x80,memory_tmp+pageoffset+offset + t2 + 0xa0, cp);
 								cp = 0x20;
-
+								FALLTHROUGH;
 							case 0x61 ... 0x80:
 								memcpy(chroma + dat1 + 0x60,memory_tmp+pageoffset+offset + t2 + 0x40, cp);
 								cp = 0x20;
+								FALLTHROUGH;
 							case 0x41 ... 0x60:
 								memcpy(chroma + dat1 + 0x40,memory_tmp+pageoffset+offset + t2 + 0x60, cp);
 								cp = 0x20;
+								FALLTHROUGH;
 							case 0x21 ... 0x40:
 								memcpy(chroma + dat1 + 0x20,memory_tmp+pageoffset+offset + t2 + 0x00, cp);
 								cp = 0x20;
+								FALLTHROUGH;
 							default:
 								memcpy(chroma + dat1 + 0x00,memory_tmp+pageoffset+offset + t2 + 0x20, cp);
 						}
